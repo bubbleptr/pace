@@ -13,6 +13,8 @@ import {
   type MessagePortMain,
   utilityProcess,
 } from "electron";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -734,6 +736,13 @@ ipcMain.handle(
 
     if (input.command === e2eKillBackendCommand) {
       return killBackendForEndToEndTest();
+    }
+
+    if (input.command === "list_system_fonts") {
+      if (process.platform !== "linux") return null;
+      return promisify(execFile)("fc-list", ["--format", "%{family}\n"], {
+        timeout: 5000,
+      }).then(({ stdout }) => stdout.split(/[\n,]/).map((name) => name.trim()).filter(Boolean));
     }
 
     if (input.command === "select_local_resource") {

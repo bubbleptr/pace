@@ -1,3 +1,4 @@
+import { applyTypography, readTypography } from "@/shared/typography";
 import React, { useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import {
@@ -290,6 +291,8 @@ onNavigateRequest(({ to, search }) => {
     resetScroll: false,
   } as never);
 });
+
+applyTypography(readTypography());
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

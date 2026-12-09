@@ -97,6 +97,14 @@
    room above and below instead of touching the neighbouring line.
    !important matches Astryx StyleX's :not(#\#) specificity. */
 .chat-markdown .astryx-markdown {
+  --font-family-body: var(--pace-chat-font);
+  --text-body-size: var(--pace-chat-size);
+  --text-heading-1-size: calc(var(--pace-chat-size) * 24 / 14);
+  --text-heading-2-size: calc(var(--pace-chat-size) * 20 / 14);
+  --text-heading-3-size: calc(var(--pace-chat-size) * 17 / 14);
+  --text-heading-4-size: var(--pace-chat-size);
+  --text-heading-5-size: calc(var(--pace-chat-size) * 12 / 14);
+  --text-heading-6-size: calc(var(--pace-chat-size) * 10 / 14);
   line-height: 1.6 !important;
 }
 
@@ -104,7 +112,9 @@
    larger than the sans body at equal px, and a slightly smaller chip with
    1px vertical padding keeps 3-4px of air inside the 1.6 line box. */
 .chat-markdown .chat-inline-code {
-  font-size: var(--font-size-sm) !important;
+  font-family: var(--pace-code-font) !important;
+  font-size: var(--pace-code-size-choice, 0.75rem) !important;
+  font-feature-settings: var(--pace-code-feature-settings);
   padding-block: 1px !important;
 }
 
@@ -120,20 +130,20 @@
 }
 
 .chat-markdown .astryx-markdown-heading[data-level="3"] {
-  font-size: var(--font-size-lg);
+  font-size: var(--text-heading-3-size);
   font-weight: var(--font-weight-semibold);
   line-height: 1.4;
 }
 
 .chat-markdown .astryx-markdown-heading[data-level="4"] {
-  font-size: var(--font-size-base);
+  font-size: var(--pace-chat-size);
   font-weight: var(--font-weight-semibold);
   line-height: inherit;
 }
 
 .chat-markdown .astryx-markdown-heading[data-level="5"],
 .chat-markdown .astryx-markdown-heading[data-level="6"] {
-  font-size: var(--font-size-base);
+  font-size: var(--pace-chat-size);
   font-weight: var(--font-weight-medium);
   line-height: inherit;
 }
@@ -295,7 +305,8 @@
    assistant messages (control labels) do not render a size above the rest. */
 .chat-message__content {
   min-width: 0;
-  font-size: var(--font-size-base);
+  font-family: var(--pace-chat-font);
+  font-size: var(--pace-chat-size);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -801,8 +812,9 @@
 }
 
 .chat-thought-md code {
-  font-family: var(--font-family-code);
-  font-size: 0.92em;
+  font-family: var(--pace-code-font);
+  font-size: var(--pace-code-size-choice, 0.92em);
+  font-feature-settings: var(--pace-code-feature-settings);
 }
 
 /* —— Tool row —— */
@@ -835,8 +847,9 @@
   padding: var(--spacing-2);
   border-radius: var(--radius-inner);
   background: var(--color-background-muted);
-  font-family: var(--font-family-code);
-  font-size: var(--font-size-sm);
+  font-family: var(--pace-code-font);
+  font-size: var(--pace-code-size-choice, 0.75rem);
+  font-feature-settings: var(--pace-code-feature-settings);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1294,8 +1307,9 @@ details[open] > .chain-of-thought-rail__tool-row .chain-of-thought-rail__disclos
 }
 
 .chain-of-thought-rail__tool-target {
-  font-family: var(--font-family-code);
-  font-size: var(--font-size-sm);
+  font-family: var(--pace-code-font);
+  font-size: var(--pace-code-size-choice, 0.75rem);
+  font-feature-settings: var(--pace-code-feature-settings);
   color: var(--color-text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -1325,8 +1339,9 @@ details[open] > .chain-of-thought-rail__tool-row .chain-of-thought-rail__disclos
 .chain-of-thought-rail__pre {
   margin: 0;
   padding: var(--spacing-1-5) var(--spacing-2);
-  font-family: var(--font-family-code);
-  font-size: var(--font-size-sm);
+  font-family: var(--pace-code-font);
+  font-size: var(--pace-code-size-choice, 0.75rem);
+  font-feature-settings: var(--pace-code-feature-settings);
   line-height: 1.5;
   color: var(--color-text-secondary);
   background: var(--color-background-muted);

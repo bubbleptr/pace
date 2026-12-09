@@ -35,7 +35,7 @@ export default function SessionFileViewer({
 
   return (
     <div
-      className="min-w-0 overflow-hidden rounded-md border border-default/70 bg-surface"
+      className="pace-source-view min-w-0 overflow-hidden rounded-md border border-default/70 bg-surface"
       data-testid="session-file-viewer"
     >
       <File

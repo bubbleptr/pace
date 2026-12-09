@@ -70,7 +70,7 @@ export default function SessionDiffViewer({
   }
 
   return (
-    <div className="min-w-0 overflow-hidden bg-surface">
+    <div className="pace-source-view min-w-0 overflow-hidden bg-surface">
       <FileDiff
         disableWorkerPool
         fileDiff={parsed.fileDiff}
