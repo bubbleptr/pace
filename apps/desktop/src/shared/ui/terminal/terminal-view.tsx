@@ -8,6 +8,7 @@ import {
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { typographyChange } from "@/shared/typography";
 
 /**
  * xterm.js host — the terminal primitive Astryx does not have. Owns the whole
@@ -64,18 +65,17 @@ function resolveTokenColor(
   return resolveCssColor(scope, property, `var(${token})`);
 }
 
-/** Resolved font family for the terminal, token-backed when available. */
-function resolveTerminalFontFamily(scope: HTMLElement) {
+function resolveTerminalTypography(scope: HTMLElement) {
   const probe = document.createElement("span");
-
-  probe.style.display = "none";
-  // var() fallback covers the token being absent entirely.
-  probe.style.fontFamily = "var(--font-family-code, monospace)";
+  probe.className = "pace-terminal-type";
+  probe.hidden = true;
   scope.appendChild(probe);
-  const value = getComputedStyle(probe).fontFamily;
+  const { fontFamily, fontSize } = getComputedStyle(probe);
   probe.remove();
-
-  return value || "monospace";
+  return {
+    fontFamily: fontFamily || "monospace",
+    fontSize: Number.parseFloat(fontSize) || 12,
+  };
 }
 
 /** Luminance of an rgb()/rgba() string, 0 (black) to 255 (white). */
@@ -215,8 +215,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(
 
       const terminal = new Terminal({
         cursorBlink: true,
-        fontFamily: resolveTerminalFontFamily(container),
-        fontSize: 12,
+        ...resolveTerminalTypography(container),
         theme: terminalTheme(container),
         // xterm 6's custom scrollbar takes its width from overviewRuler.width
         // (default 14px); slim it to the app's 8px scrollbar language. The
@@ -237,6 +236,15 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(
       };
       fit();
 
+      const updateTypography = () => {
+        const { fontFamily, fontSize } = resolveTerminalTypography(container);
+        if (terminal.options.fontFamily === fontFamily && terminal.options.fontSize === fontSize) return;
+        terminal.options.fontFamily = fontFamily;
+        terminal.options.fontSize = fontSize;
+        fit();
+      };
+      window.addEventListener(typographyChange, updateTypography);
+
       const observer = new ResizeObserver(() => fit());
       observer.observe(container);
 
@@ -250,6 +258,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(
       schemeQuery.addEventListener?.("change", retheme);
 
       return () => {
+        window.removeEventListener(typographyChange, updateTypography);
         schemeQuery.removeEventListener?.("change", retheme);
         observer.disconnect();
         dataDisposable.dispose();

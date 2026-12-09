@@ -53,8 +53,9 @@ describe("Design system integration", () => {
     expect(styles).not.toContain("Figtree");
     expect(styles).not.toContain("Inter");
     // Astryx surfaces pick up Montserrat through the theme's own tokens.
-    expect(styles).toContain("--font-family-body: Montserrat");
-    expect(styles).toContain("--font-family-heading: Montserrat");
+    expect(styles).toContain("--pace-ui-fallback: Montserrat");
+    expect(styles).toContain("--font-family-body: var(--pace-ui-font-choice,) var(--pace-ui-fallback)");
+    expect(styles).toContain("--font-family-heading: var(--font-family-body)");
   });
 
   it("ships Montserrat as a local woff2 so the Astryx stack resolves offline", () => {

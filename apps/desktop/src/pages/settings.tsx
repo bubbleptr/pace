@@ -30,8 +30,10 @@ import {
   AnimatedPuzzle,
   AnimatedRobot,
   MoreHorizontal,
+  Palette,
   RefreshCw,
 } from "@/shared/ui/icons";
+import { AppearanceSettingsSection } from "./settings-appearance";
 import { ChangelogSection } from "@/pages/settings-changelog";
 import { McpSettingsSection } from "@/pages/settings-mcp";
 import paceIcon from "../../../../build/icon-512.png";
@@ -1177,6 +1179,7 @@ function SettingsContent({
           >
             <ChatsSettingsSection enabled={section === "chats"} />
           </VStack>
+          {section === "appearance" ? <AppearanceSettingsSection /> : null}
           <VStack style={{ display: section === "changelog" ? undefined : "none" }}>
             <ChangelogSection />
           </VStack>
@@ -1194,6 +1197,7 @@ const settingsSections = [
   { id: "models", label: "Models", icon: AnimatedRobot },
   { id: "mcp", label: "MCP", icon: AnimatedPuzzle },
   { id: "chats", label: "Chats", icon: AnimatedMessage },
+  { id: "appearance", label: "Appearance", icon: Palette },
   { id: "changelog", label: "Changelog", icon: AnimatedFile },
   { id: "about", label: "About & Updates", icon: AnimatedInformationCircle },
 ] as const;

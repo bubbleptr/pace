@@ -53,8 +53,8 @@ describe("ChatMarkdown", () => {
     expect(styles).toContain(".chat-markdown .astryx-markdown-heading[data-level=\"3\"]");
     expect(styles).toContain(".chat-markdown .astryx-markdown-heading[data-level=\"4\"]");
     expect(styles).toContain(".chat-markdown .astryx-markdown-heading[data-level=\"5\"]");
-    expect(styles).toContain("font-size: var(--font-size-lg);");
-    expect(styles).toContain("font-size: var(--font-size-base);");
+    expect(styles).toContain("font-size: var(--text-heading-3-size);");
+    expect(styles).toContain("font-size: var(--pace-chat-size);");
     expect(styles).toContain("font-weight: var(--font-weight-semibold);");
     expect(styles).toContain("font-weight: var(--font-weight-medium);");
   });
