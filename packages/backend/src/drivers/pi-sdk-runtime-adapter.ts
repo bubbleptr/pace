@@ -901,16 +901,16 @@ async function createPublicPiSdkRuntime(context: {
 }): Promise<PiSdkSessionRuntime> {
     const { session } = context;
     const now = context.now;
-    // Reattach high-water: prior user prompts already have synthetic ids
-    // user:0..user:n-1 and runs run-1..run-n in the journal/projection.
-    // Seed both counters so the next prompt does not reuse those identities.
+    // The SDK context may be compacted; the Gateway journal can have higher
+    // identities, and user messages and runs do not necessarily count equally.
     const priorUserPrompts = countSessionUserPrompts(session.messages ?? []);
+    const highWater = "identityHighWater" in context.input ? context.input.identityHighWater : undefined;
     // One normalizer per session: its lifecycle counters are the identity
     // source for runId/turnId/messageId. The driver subscribes exactly once.
     const normalizer = createAgentRuntimeEventNormalizer({
       piSessionId: session.sessionId,
       origin: "sdk",
-      initialRunSeq: priorUserPrompts,
+      initialRunSeq: Math.max(priorUserPrompts, highWater?.runSeq ?? 0),
       readContextUsage: () => contextUsageFromSession(session),
     });
     const pendingUserBoundaries: PiSdkUserMessageBoundary[] = [];
@@ -1022,7 +1022,7 @@ async function createPublicPiSdkRuntime(context: {
       modelControls: modelControlsFromSession(session),
       contextUsage: contextUsageFromSession(session),
       followUpMode: followUpModeFromSession(session),
-      seedPromptCount: priorUserPrompts,
+      seedPromptCount: Math.max(priorUserPrompts, highWater?.nextUserIndex ?? 0),
       getLeafId() {
         return session.sessionManager?.getLeafId?.() ?? null;
       },

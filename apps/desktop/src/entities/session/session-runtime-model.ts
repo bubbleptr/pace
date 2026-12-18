@@ -24,6 +24,8 @@ export type SessionRuntimeRun = {
   outcome?: AgentRunOutcome | "interrupted";
   startedAt: string;
   endedAt?: string;
+  /** Index of the first error belonging to this occurrence of the run. */
+  errorStartIndex?: number;
 };
 
 export type SessionRuntimeMessagePart = {
@@ -49,6 +51,11 @@ export type SessionRuntimeMessage = {
   messageId: string;
   role: "user" | "assistant";
   piEntryId?: string;
+  /** Legacy event identity, used only to disambiguate collisions in this model. */
+  sourceEventId?: string;
+  sourceEventIds?: readonly string[];
+  sourceMessageId?: string;
+  sourceEventKind?: "control" | "error";
   // Absent on Gateway-minted chat entries (user echo, steer control): they
   // are created at command accept, before the Active Run exists. See the
   // design doc §10 open gap on user-message run attribution.
@@ -284,10 +291,14 @@ export function applyAgentRuntimeEvent(
       const runs = new Map(event.phase === "start" ? settleOpenRuns(model).runs : model.runs);
 
       if (event.phase === "start") {
+        // Reused historical IDs must move to the end, not retain their first
+        // insertion position in the Map. Keep prior errors for display.
+        runs.delete(event.runId);
         runs.set(event.runId, {
           runId: event.runId,
           trigger: event.trigger,
           startedAt: timestamp,
+          errorStartIndex: model.errors.length,
         });
       } else {
         const existing = runs.get(event.runId);
@@ -296,6 +307,7 @@ export function applyAgentRuntimeEvent(
           runId: event.runId,
           trigger: existing?.trigger ?? event.trigger,
           startedAt: existing?.startedAt ?? timestamp,
+          ...(existing?.errorStartIndex !== undefined ? { errorStartIndex: existing.errorStartIndex } : {}),
           endedAt: timestamp,
           ...(event.outcome ? { outcome: event.outcome } : {}),
         });
@@ -576,9 +588,69 @@ export function addLegacyChatEventToModel(
       : undefined;
   const existing = model.messages.get(messageId);
 
-  // DF-008: resume used to reissue user:0 with a new piEntryId. Keep both
-  // turns instead of overwriting the earlier body at the same order slot.
-  if (
+  const syntheticUser = input.kind === "message" && input.role === "user" &&
+    /^pi-sdk:.*:user:\d+$/.test(messageId);
+  const originalMessageId = messageId;
+  let trackUserIdentity = syntheticUser;
+  // Envelope IDs identify deliveries, not mutable message snapshots. A replay
+  // of an earlier delivery must not revert content updated by a later one.
+  const delivered = [...model.messages.values()].find((message) =>
+    message.sourceMessageId === originalMessageId &&
+    (input.kind === "control"
+      ? message.sourceEventKind === "control"
+      : input.kind === "message" && input.role === "user" && message.sourceEventKind !== "control") &&
+    (message.sourceEventIds?.includes(input.id) || message.sourceEventId === input.id) &&
+    (!input.piEntryId || !message.piEntryId || input.piEntryId === message.piEntryId),
+  );
+  if (delivered && (!input.piEntryId || delivered.piEntryId)) return model;
+
+  const unusedKey = (preferred: string) => {
+    let key = preferred;
+    let suffix = 0;
+    while (model.messages.has(key)) key = `${preferred}#${++suffix}`;
+    return key;
+  };
+
+  if (existing && syntheticUser) {
+    // Pi entry identity wins over envelope identity, including for a message
+    // previously stored under a collision key. Without it, an envelope is only
+    // a best-effort occurrence discriminator, not proof of a distinct Pi entry.
+    const match = [...model.messages.values()].find((message) =>
+      message.role === "user" && message.sourceEventKind !== "control" && message.controlLabel === undefined &&
+      (message.messageId === originalMessageId || message.sourceMessageId === originalMessageId) &&
+      ((input.piEntryId && message.piEntryId === input.piEntryId) ||
+        (message.sourceEventId === input.id &&
+          (!input.piEntryId || !message.piEntryId || input.piEntryId === message.piEntryId))),
+    );
+    if (match) {
+      messageId = match.messageId;
+    } else {
+      const entryKey = input.piEntryId ? `${messageId}#${input.piEntryId}` : undefined;
+      messageId = entryKey && !model.messages.has(entryKey)
+        ? entryKey
+        : unusedKey(`${messageId}#event:${input.id}`);
+    }
+  } else if (existing && (existing.sourceEventKind === "control" || existing.controlLabel !== undefined) && input.kind === "message" && input.role === "user") {
+    trackUserIdentity = true;
+    const previous = [...model.messages.values()].find((message) =>
+      message.role === "user" && message.sourceEventKind !== "control" && message.controlLabel === undefined && message.sourceMessageId === originalMessageId &&
+      ((input.piEntryId && message.piEntryId === input.piEntryId) ||
+        (message.sourceEventId === input.id &&
+          (!input.piEntryId || !message.piEntryId || input.piEntryId === message.piEntryId))),
+    );
+    messageId = previous?.messageId ?? (!model.messages.has(input.id)
+      ? input.id
+      : unusedKey(`${messageId}#event:${input.id}`));
+  } else if (existing && input.kind === "control") {
+    // Control updates share their protocol message ID. If a user already owns
+    // that key, retain the collision-only local key chosen on the first event.
+    const previous = [...model.messages.values()].find((message) =>
+      message.sourceMessageId === originalMessageId && message.sourceEventKind === "control",
+    );
+    messageId = previous?.messageId ?? (!model.messages.has(input.id)
+      ? input.id
+      : unusedKey(`${messageId}#event:${input.id}`));
+  } else if (
     existing &&
     (input.role === "user" || existing.role === "user") &&
     input.piEntryId &&
@@ -593,6 +665,14 @@ export function addLegacyChatEventToModel(
   messages.set(messageId, {
     messageId,
     role: input.role ?? (input.kind === "error" ? "assistant" : "user"),
+    ...(trackUserIdentity || input.kind === "control"
+      ? {
+          sourceEventId: input.id,
+          sourceEventIds: [...(stored?.sourceEventIds ?? (stored?.sourceEventId ? [stored.sourceEventId] : [])), input.id],
+          sourceMessageId: originalMessageId,
+        }
+      : {}),
+    ...(input.kind === "control" ? { sourceEventKind: input.kind } : {}),
     ...(input.piEntryId ?? stored?.piEntryId
       ? { piEntryId: input.piEntryId ?? stored?.piEntryId }
       : {}),
@@ -660,7 +740,7 @@ export function sessionStatusFromRuntimeModel(
   const runs = [...model.runs.values()];
   const run = runs[runs.length - 1]!;
 
-  if (run.outcome === "failed" || model.errors.some(error => error.fatal !== false &&
+  if (run.outcome === "failed" || model.errors.slice(run.errorStartIndex ?? 0).some(error => error.fatal !== false &&
     (error.runId ? error.runId === run.runId : error.at >= run.startedAt))) {
     return "failed";
   }

@@ -29,6 +29,28 @@ function applyAll(
 }
 
 describe("session runtime model", () => {
+  it("uses the most recent run start when an old run ID is reused", () => {
+    const secondRunId = "pi-session-1:run-2";
+    const model = applyAll(createSessionRuntimeModel(), [
+      { seq: 1, timestamp: "2026-07-02T10:00:01.000Z", event: { type: "run", runId, phase: "start", trigger: "prompt", surface: "hidden", origin: "sdk" } },
+      { seq: 2, timestamp: "2026-07-02T10:00:02.000Z", event: { type: "run", runId, phase: "end", trigger: "prompt", outcome: "completed", surface: "hidden", origin: "sdk" } },
+      { seq: 3, timestamp: "2026-07-02T10:00:03.000Z", event: { type: "run", runId: secondRunId, phase: "start", trigger: "prompt", surface: "hidden", origin: "sdk" } },
+      { seq: 4, timestamp: "2026-07-02T10:00:04.000Z", event: { type: "run", runId: secondRunId, phase: "end", trigger: "prompt", outcome: "completed", surface: "hidden", origin: "sdk" } },
+      { seq: 5, timestamp: "2026-07-02T10:00:05.000Z", event: { type: "run", runId, phase: "start", trigger: "prompt", surface: "hidden", origin: "sdk" } },
+    ]);
+    expect(sessionStatusFromRuntimeModel(model)).toBe("running");
+  });
+  it("does not attribute an earlier fatal error to a later run with the same ID", () => {
+    const model = applyAll(createSessionRuntimeModel(), [
+      { seq: 1, timestamp: "2026-07-02T10:00:01.000Z", event: { type: "run", runId, phase: "start", trigger: "prompt", surface: "hidden", origin: "sdk" } },
+      { seq: 2, timestamp: "2026-07-02T10:00:02.000Z", event: { type: "error", runId, code: "run_error", body: "old failure", surface: "chat", origin: "sdk" } },
+      { seq: 3, timestamp: "2026-07-02T10:00:03.000Z", event: { type: "run", runId, phase: "end", trigger: "prompt", outcome: "failed", surface: "hidden", origin: "sdk" } },
+      { seq: 4, timestamp: "2026-07-02T10:00:04.000Z", event: { type: "run", runId, phase: "start", trigger: "prompt", surface: "hidden", origin: "sdk" } },
+    ]);
+    expect(sessionStatusFromRuntimeModel(model)).toBe("running");
+    expect(model.errors).toHaveLength(1);
+  });
+
   it("assembles a streamed text answer into one keyed message and derives status from the Active Run", () => {
     let model = createSessionRuntimeModel();
 
@@ -825,6 +847,153 @@ describe("session runtime model", () => {
     });
   });
 
+  it("keeps distinct reused synthetic user IDs even when Pi entry IDs are unavailable", () => {
+    const first = { id: "event-1", kind: "message" as const, role: "user" as const, body: "first", messageId: "pi-sdk:pi-session-1:user:0", timestamp: "2026-07-30T05:52:27.489Z" };
+    const second = { ...first, id: "event-2", body: "second", timestamp: "2026-08-01T10:53:25.679Z" };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), first);
+    model = addLegacyChatEventToModel(model, second);
+    model = addLegacyChatEventToModel(model, second);
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["first", "second"]);
+    expect(model.order).toHaveLength(2);
+  });
+
+  it("updates the same synthetic user Pi entry across different envelopes", () => {
+    const first = { id: "event-1", kind: "message" as const, role: "user" as const, body: "first", messageId: "pi-sdk:pi-session-1:user:0", piEntryId: "entry-a", timestamp: "2026-07-30T05:52:27.489Z" };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), first);
+    model = addLegacyChatEventToModel(model, { ...first, id: "event-2", body: "updated" });
+    expect([...model.messages.keys()]).toEqual([first.messageId]);
+    expect(model.messages.get(first.messageId)?.parts[0]?.body).toBe("updated");
+    expect(model.order).toHaveLength(1);
+  });
+
+  it("deduplicates an older envelope without a Pi entry ID after a same-entry update", () => {
+    const first = { id: "event-1", kind: "message" as const, role: "user" as const, body: "first", messageId: "pi-sdk:pi-session-1:user:0", piEntryId: "entry-a", timestamp: "2026-07-30T05:52:27.489Z" };
+    const oldWithoutEntry = { ...first, piEntryId: undefined };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), first);
+    model = addLegacyChatEventToModel(model, { ...first, id: "event-2", body: "updated" });
+    const beforeReplay = structuredClone(model);
+    const replayed = addLegacyChatEventToModel(model, oldWithoutEntry);
+    expect([...replayed.messages.values()].map(message => message.parts[0]?.body)).toEqual(["updated"]);
+    expect(replayed.order).toHaveLength(1);
+    expect(model).toEqual(beforeReplay);
+  });
+
+  it("deduplicates an originally entry-less envelope after same-envelope enrichment", () => {
+    const first = { id: "event-1", kind: "message" as const, role: "user" as const, body: "first", messageId: "pi-sdk:pi-session-1:user:0", timestamp: "2026-07-30T05:52:27.489Z" };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), first);
+    model = addLegacyChatEventToModel(model, { ...first, piEntryId: "entry-a" });
+    model = addLegacyChatEventToModel(model, { ...first, id: "event-2", piEntryId: "entry-a", body: "updated" });
+    model = addLegacyChatEventToModel(model, first);
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["updated"]);
+    expect(model.order).toHaveLength(1);
+  });
+
+  it("updates a previously disambiguated synthetic user Pi entry", () => {
+    const first = { id: "event-1", kind: "message" as const, role: "user" as const, body: "first", messageId: "pi-sdk:pi-session-1:user:0", piEntryId: "entry-a", timestamp: "2026-07-30T05:52:27.489Z" };
+    const second = { ...first, id: "event-2", piEntryId: "entry-b", body: "second" };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), first);
+    model = addLegacyChatEventToModel(model, second);
+    model = addLegacyChatEventToModel(model, { ...second, id: "event-3", body: "updated second" });
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["first", "updated second"]);
+    expect([...model.messages.keys()]).toEqual([first.messageId, `${first.messageId}#entry-b`]);
+    expect(model.order).toHaveLength(2);
+  });
+
+  it("does not overwrite an occupied Pi-entry collision key", () => {
+    const base = { id: "event-1", kind: "message" as const, role: "user" as const, body: "first", messageId: "pi-sdk:pi-session-1:user:0", piEntryId: "entry-a", timestamp: "2026-07-30T05:52:27.489Z" };
+    const occupied = { ...base, id: "other", messageId: `${base.messageId}#entry-b`, piEntryId: "other-entry", body: "occupied" };
+    const second = { ...base, id: "event-2", piEntryId: "entry-b", body: "second" };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), base);
+    model = addLegacyChatEventToModel(model, occupied);
+    model = addLegacyChatEventToModel(model, second);
+    model = addLegacyChatEventToModel(model, { ...second, id: "event-3", body: "second updated" });
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["first", "occupied", "second updated"]);
+    expect(model.order).toHaveLength(3);
+  });
+
+  it("isolates a role-less control colliding with a user message and remirrors it", () => {
+    const user = { id: "user-event", kind: "message" as const, role: "user" as const, body: "keep this", messageId: "pi-sdk:pi-session-1:user:0", timestamp: "2026-07-30T05:52:27.489Z" };
+    const control = { id: "control-event", kind: "control" as const, title: "Steer", body: "steer text", messageId: user.messageId, timestamp: user.timestamp };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), user);
+    model = addLegacyChatEventToModel(model, control);
+    model = addLegacyChatEventToModel(model, control);
+    expect(model.messages.get(user.messageId)?.parts[0]?.body).toBe("keep this");
+    expect(model.messages.get(control.id)).toMatchObject({ controlLabel: "Steer", parts: [{ body: "steer text" }] });
+    expect(model.order.map(entry => entry.id)).toEqual([user.messageId, control.id]);
+  });
+
+  it("updates the same control message across different envelopes without mutating the old model", () => {
+    const control = { id: "control-1", kind: "control" as const, title: "Steer", body: "first", messageId: "control-message", timestamp: "2026-07-30T05:52:27.489Z" };
+    const first = addLegacyChatEventToModel(createSessionRuntimeModel(), control);
+    const snapshot = structuredClone(first);
+    const updated = addLegacyChatEventToModel(first, { ...control, id: "control-2", body: "updated" });
+    expect([...updated.messages.values()].map(message => message.parts[0]?.body)).toEqual(["updated"]);
+    expect(updated.order).toHaveLength(1);
+    expect(first).toEqual(snapshot);
+    const replayed = addLegacyChatEventToModel(updated, control);
+    expect([...replayed.messages.values()].map(message => message.parts[0]?.body)).toEqual(["updated"]);
+  });
+
+  it("updates and deduplicates a control displaced by a user collision", () => {
+    const user = { id: "user-event", kind: "message" as const, role: "user" as const, body: "keep user", messageId: "shared", timestamp: "2026-07-30T05:52:27.489Z" };
+    const control = { id: "control-1", kind: "control" as const, title: "Steer", body: "first", messageId: user.messageId, timestamp: user.timestamp };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), user);
+    model = addLegacyChatEventToModel(model, control);
+    model = addLegacyChatEventToModel(model, { ...control, id: "control-2", body: "updated" });
+    model = addLegacyChatEventToModel(model, control);
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["keep user", "updated"]);
+    expect(model.order).toHaveLength(2);
+  });
+
+  it("keeps a role-less control separate when its envelope key is also occupied", () => {
+    const user = { id: "user-event", kind: "message" as const, role: "user" as const, body: "keep user", messageId: "pi-sdk:pi-session-1:user:0", timestamp: "2026-07-30T05:52:27.489Z" };
+    const other = { ...user, id: "other-event", messageId: "control-event", body: "keep other" };
+    const control = { id: "control-event", kind: "control" as const, title: "Steer", body: "steer text", messageId: user.messageId, timestamp: user.timestamp };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), user);
+    model = addLegacyChatEventToModel(model, other);
+    model = addLegacyChatEventToModel(model, control);
+    model = addLegacyChatEventToModel(model, control);
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["keep user", "keep other", "steer text"]);
+    expect(model.order).toHaveLength(3);
+  });
+
+  it("preserves a pre-existing control when a synthetic user message reuses its key", () => {
+    const control = { id: "control-event", kind: "control" as const, title: "Steer", body: "steer text", messageId: "pi-sdk:pi-session-1:user:0", timestamp: "2026-07-30T05:52:27.489Z" };
+    const user = { id: "user-event", kind: "message" as const, role: "user" as const, body: "user text", messageId: control.messageId, timestamp: control.timestamp };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), control);
+    model = addLegacyChatEventToModel(model, user);
+    model = addLegacyChatEventToModel(model, user);
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["steer text", "user text"]);
+    expect(model.order).toHaveLength(2);
+  });
+
+  it("preserves a pre-existing control when a non-synthetic user message reuses its key", () => {
+    const control = { id: "control-event", kind: "control" as const, title: "Steer", body: "steer text", messageId: "shared", timestamp: "2026-07-30T05:52:27.489Z" };
+    const user = { id: "user-event", kind: "message" as const, role: "user" as const, body: "user text", messageId: control.messageId, timestamp: control.timestamp };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), control);
+    model = addLegacyChatEventToModel(model, user);
+    model = addLegacyChatEventToModel(model, user);
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["steer text", "user text"]);
+    expect(model.order).toHaveLength(2);
+  });
+
+  it("does not merge different Pi entries behind a control even if an envelope ID is reused", () => {
+    const control = { id: "control-event", kind: "control" as const, title: "Steer", body: "control", messageId: "shared", timestamp: "2026-07-30T05:52:27.489Z" };
+    const first = { id: "user-event", kind: "message" as const, role: "user" as const, body: "first", messageId: control.messageId, piEntryId: "entry-a", timestamp: control.timestamp };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), control);
+    model = addLegacyChatEventToModel(model, first);
+    model = addLegacyChatEventToModel(model, { ...first, piEntryId: "entry-b", body: "second" });
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["control", "first", "second"]);
+  });
+
+  it("keeps an empty-title control separate from a later user message", () => {
+    const control = { id: "control-event", kind: "control" as const, title: "", body: "control", messageId: "shared", timestamp: "2026-07-30T05:52:27.489Z" };
+    const user = { id: "user-event", kind: "message" as const, role: "user" as const, body: "user", messageId: control.messageId, timestamp: control.timestamp };
+    let model = addLegacyChatEventToModel(createSessionRuntimeModel(), control);
+    model = addLegacyChatEventToModel(model, user);
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["control", "user"]);
+  });
+
   it("keeps distinct user turns when synthetic user:0 is reused with a new piEntryId (DF-008)", () => {
     let model = createSessionRuntimeModel();
 
@@ -859,6 +1028,111 @@ describe("session runtime model", () => {
       "pi-sdk:pi-session-1:user:0",
       "pi-sdk:pi-session-1:user:0#entry-c",
     ]);
+  });
+
+  // Blocked: run-less subagent records and native-ID trajectory joins cannot
+  // safely identify a repeated tool occurrence; retain these regression cases.
+  it.skip("preserves both assistant answers when a historical run and message ID are reused", () => {
+    const base = { runId, turnId, messageId, role: "assistant" as const, surface: "chat" as const, origin: "sdk" as const };
+    const model = applyAll(createSessionRuntimeModel(), [
+      { seq: 1, timestamp: "2026-07-02T10:00:01.000Z", event: { type: "run", runId, phase: "start", trigger: "prompt", surface: "hidden", origin: "sdk" } },
+      { seq: 2, timestamp: "2026-07-02T10:00:02.000Z", event: { ...base, type: "message", phase: "end", parts: [{ partId, partType: "text", body: "old answer" }] } },
+      { seq: 3, timestamp: "2026-07-02T10:00:03.000Z", event: { type: "run", runId, phase: "end", trigger: "prompt", outcome: "completed", surface: "hidden", origin: "sdk" } },
+      { seq: 4, timestamp: "2026-07-02T10:00:04.000Z", event: { type: "run", runId, phase: "start", trigger: "prompt", surface: "hidden", origin: "sdk" } },
+      { seq: 5, timestamp: "2026-07-02T10:00:05.000Z", event: { ...base, type: "message", phase: "start" } },
+      { seq: 6, timestamp: "2026-07-02T10:00:06.000Z", event: { ...base, type: "message", phase: "end", parts: [{ partId, partType: "text", body: "new answer" }] } },
+    ]);
+    expect([...model.messages.values()].map(message => message.parts[0]?.body)).toEqual(["old answer", "new answer"]);
+  });
+
+  it("does not mutate earlier models when a run ID is reused", () => {
+    const start: AgentRuntimeEvent = { type: "run", runId, phase: "start", trigger: "prompt", surface: "hidden", origin: "sdk" };
+    const first = applyAgentRuntimeEvent(createSessionRuntimeModel(), { event: start, seq: 1, timestamp: "2026-07-02T10:00:01.000Z" });
+    const firstRuns = structuredClone([...first.runs]);
+    const next = applyAgentRuntimeEvent(first, { event: start, seq: 2, timestamp: "2026-07-02T10:00:02.000Z" });
+    expect([...first.runs]).toEqual(firstRuns);
+    expect(next.runs).not.toBe(first.runs);
+    expect(next.runs.get(runId)?.startedAt).toBe("2026-07-02T10:00:02.000Z");
+    expect(start.runId).toBe(runId);
+    expect(applyAgentRuntimeEvent(next, { event: start, seq: 2, timestamp: "2026-07-02T10:00:02.000Z" })).toBe(next);
+  });
+
+  it.skip("joins a run-attributed subagent to its projected tool without changing its native control identity", () => {
+    const run = (phase: "start" | "end"): AgentRuntimeEvent => ({ type: "run", runId, phase, trigger: "prompt", surface: "hidden", origin: "sdk" });
+    const tool: AgentRuntimeEvent = { type: "tool", runId, turnId, toolCallId: "call-agent", phase: "start", name: "agent", surface: "trace", origin: "sdk" };
+    const record = { childSessionId: "child-new", parentSessionId: "pi-session-1", ownerToolCallId: "call-agent", state: "started" as const, source: "pico" as const, createdAt: "2026-07-02T10:00:05.000Z", updatedAt: "2026-07-02T10:00:05.000Z", sourceAgentId: "agent-native" };
+    const model = applyAll(createSessionRuntimeModel(), [
+      { seq: 1, timestamp: "2026-07-02T10:00:01.000Z", event: run("start") },
+      { seq: 2, timestamp: "2026-07-02T10:00:02.000Z", event: tool },
+      { seq: 3, timestamp: "2026-07-02T10:00:03.000Z", event: run("end") },
+      { seq: 4, timestamp: "2026-07-02T10:00:04.000Z", event: run("start") },
+      { seq: 5, timestamp: "2026-07-02T10:00:05.000Z", event: tool },
+      { seq: 6, timestamp: "2026-07-02T10:00:06.000Z", event: { type: "subagent", runId, phase: "start", record, surface: "hidden", origin: "sdk" } },
+    ]);
+    const tools = [...model.tools.values()];
+    expect(tools).toHaveLength(2);
+    const projectedToolId = tools[1]!.toolCallId;
+    expect(projectedToolId).not.toBe(record.ownerToolCallId);
+    expect(model.subagentsByOwnerToolCallId.get(projectedToolId)).toEqual(record);
+    expect(record.ownerToolCallId).toBe("call-agent");
+    expect(record.sourceAgentId).toBe("agent-native");
+  });
+
+  it.skip("isolates repeated runs across streamed messages, turns, parts, and nested tools", () => {
+    const secondRunId = "pi-session-1:run-2";
+    const toolPartId = `${messageId}:part-1`;
+    const run = (id: string, phase: "start" | "end"): AgentRuntimeEvent => ({ type: "run", runId: id, phase, trigger: "prompt", ...(phase === "end" ? { outcome: "completed" as const } : {}), surface: "hidden", origin: "sdk" });
+    const msg = (phase: "start" | "end", parts?: Extract<AgentRuntimeEvent, { type: "message" }>["parts"]): AgentRuntimeEvent => ({ type: "message", runId, turnId, messageId, role: "assistant", phase, ...(parts ? { parts } : {}), surface: "chat", origin: "sdk" });
+    const part = (id: string, phase: "start" | "update" | "end", body: string, tool = false): AgentRuntimeEvent => ({ type: "message_part", runId, turnId, messageId, partId: id, partType: tool ? "tool_call" : "text", phase, bodyMode: phase === "update" ? "delta" : "snapshot", body, ...(tool ? { toolCallId: "call-1", toolName: "bash" } : {}), surface: tool ? "trace" : "chat", origin: "sdk" });
+    const tool = (id: string, phase: "start" | "end", result?: string, parent?: string): AgentRuntimeEvent => ({ type: "tool", runId, turnId, toolCallId: id, ...(parent ? { parentToolCallId: parent } : {}), phase, name: "bash", ...(result ? { result } : {}), surface: "trace", origin: "sdk" });
+    let seq = 0;
+    let model = createSessionRuntimeModel();
+    const apply = (event: AgentRuntimeEvent) => { seq += 1; model = applyAgentRuntimeEvent(model, { event, seq, timestamp: `2026-07-02T10:00:${String(seq).padStart(2, "0")}.000Z` }); };
+    apply(run(runId, "start"));
+    apply(msg("start"));
+    apply(part(partId, "start", ""));
+    apply(part(partId, "update", "old"));
+    apply(part(partId, "end", "old"));
+    apply(part(toolPartId, "end", "old args", true));
+    apply(tool("call-1", "start"));
+    apply(tool("child-1", "end", "old child", "call-1"));
+    apply(tool("call-1", "end", "old result"));
+    apply(msg("end", [{ partId, partType: "text", body: "old" }, { partId: toolPartId, partType: "tool_call", body: "old args", toolCallId: "call-1" }]));
+    apply(run(runId, "end"));
+    apply(run(secondRunId, "start"));
+    apply(run(secondRunId, "end"));
+    apply(run(runId, "start"));
+    apply(msg("start"));
+    apply(part(partId, "start", ""));
+    apply(part(partId, "update", "new "));
+    apply(part(partId, "update", "stream"));
+    const streaming = [...model.messages.values()].filter(item => item.role === "assistant");
+    expect(streaming.map(item => item.parts[0]?.body)).toEqual(["old", "new stream"]);
+    expect(streaming[1]?.phase).toBe("streaming");
+    apply(part(partId, "end", "new stream"));
+    apply(part(toolPartId, "end", "new args", true));
+    apply(tool("call-1", "start"));
+    apply(tool("child-1", "end", "new child", "call-1"));
+    apply(tool("call-1", "end", "new result"));
+    apply(msg("end", [{ partId, partType: "text", body: "new stream" }, { partId: toolPartId, partType: "tool_call", body: "new args", toolCallId: "call-1" }]));
+    const nextTurn = `${runId}:turn-2`;
+    const nextMessage = `${nextTurn}:msg-1`;
+    apply({ type: "message", runId, turnId: nextTurn, messageId: nextMessage, role: "assistant", phase: "end", parts: [{ partId: `${nextMessage}:part-0`, partType: "text", body: "next turn" }], surface: "chat", origin: "sdk" });
+    const messages = [...model.messages.values()].filter(item => item.role === "assistant");
+    expect(messages.map(item => item.parts[0]?.body)).toEqual(["old", "new stream", "next turn"]);
+    expect(messages[0]?.runId).not.toBe(messages[1]?.runId);
+    expect(messages[1]?.runId).toBe(messages[2]?.runId);
+    expect(messages[0]?.turnId).not.toBe(messages[1]?.turnId);
+    expect(messages[1]?.turnId).not.toBe(messages[2]?.turnId);
+    expect(messages[0]?.parts[0]?.partId).not.toBe(messages[1]?.parts[0]?.partId);
+    const oldToolId = messages[0]?.parts[1]?.toolCallId;
+    const newToolId = messages[1]?.parts[1]?.toolCallId;
+    expect(oldToolId).not.toBe(newToolId);
+    expect(model.tools.get(oldToolId!)?.result).toBe("old result");
+    expect(model.tools.get(newToolId!)?.result).toBe("new result");
+    const children = [...model.tools.values()].filter(item => item.parentToolCallId);
+    expect(children.map(item => [item.parentToolCallId, item.result])).toEqual([[oldToolId, "old child"], [newToolId, "new child"]]);
+    expect(model.order.filter(entry => entry.kind === "message")).toHaveLength(3);
   });
 
   it("does not erase a finalized assistant answer when the same messageId is reused empty (DF-008)", () => {
