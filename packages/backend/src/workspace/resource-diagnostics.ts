@@ -1,26 +1,81 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import type { ConfigInventory, ResourceInfo } from "@pace/core";
 import type { SessionEventJournal } from "../persistence/session-event-journal";
 import type { SessionProjectionStore } from "../persistence/session-projection-store";
 
-/**
- * Resolve symlinks/casing so a resource path and a journaled error path
- * refer to the same file even when one side is a symlink or differs only in
- * case (common on case-insensitive macOS/Windows filesystems). A path that no
- * longer exists (e.g. a removed resource) can't be resolved; fall back to the
- * raw path so lookups still work for stable, existing paths.
- */
+/** Resolve existing paths; on Windows also resolve ancestors of removed paths. */
 function normalizePath(path: string, cache: Map<string, string>): string {
   const cached = cache.get(path);
   if (cached !== undefined) return cached;
   let normalized: string;
-  try {
-    normalized = realpathSync(path);
-  } catch {
-    normalized = path;
+  if (process.platform === "win32") {
+    normalized = resolveWindowsPath(path);
+  } else {
+    try {
+      normalized = realpathSync(path);
+    } catch {
+      normalized = path;
+    }
   }
   cache.set(path, normalized);
   return normalized;
+}
+
+// Resolve the nearest existing ancestor as well, so a removed descendant of a
+// junction is compared against the junction's target rather than its lexical parent.
+function resolveWindowsPath(path: string): string {
+  let current = resolve(path);
+  const missing: string[] = [];
+  while (true) {
+    try {
+      return join(realpathSync(current), ...missing);
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(path);
+      missing.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+type FileIdentity = { dev: bigint; ino: bigint };
+
+function matchesWindowsPath(resource: string, path: string, cache: Map<string, FileIdentity | null>): boolean {
+  const identity = (candidate: string): FileIdentity | null => {
+    if (cache.has(candidate)) return cache.get(candidate) ?? null;
+    let value: FileIdentity | null = null;
+    try {
+      const stat = statSync(candidate, { bigint: true });
+      // An unavailable inode cannot safely distinguish case-sensitive entries.
+      if (stat.ino !== 0n) value = { dev: stat.dev, ino: stat.ino };
+    } catch { /* A removed or inaccessible path has no verifiable identity. */ }
+    cache.set(candidate, value);
+    return value;
+  };
+  const sameLocation = (left: string, right: string): boolean => {
+    while (true) {
+      if (left === right) return true;
+      const leftIdentity = identity(left);
+      const rightIdentity = identity(right);
+      if (leftIdentity && rightIdentity) return leftIdentity.dev === rightIdentity.dev && leftIdentity.ino === rightIdentity.ino;
+      // For missing entries, only identical suffixes can be safely compared;
+      // the existing ancestor still establishes whether the parents are the same.
+      if (leftIdentity || rightIdentity || basename(left) !== basename(right)) return false;
+      const leftParent = dirname(left);
+      const rightParent = dirname(right);
+      if (leftParent === left || rightParent === right) return false;
+      left = leftParent;
+      right = rightParent;
+    }
+  };
+  let current = path;
+  while (true) {
+    if (sameLocation(resource, current)) return true;
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
 }
 
 export async function addResourceDiagnostics(
@@ -36,6 +91,7 @@ export async function addResourceDiagnostics(
       typeof event.payload.body === "string")
     .sort((a, b) => b.ts.localeCompare(a.ts));
   const pathCache = new Map<string, string>();
+  const identityCache = new Map<string, FileIdentity | null>();
   const diagnose = (resource: ResourceInfo): ResourceInfo => {
     if (resource.kind !== "extension") return resource;
     const resourcePath = normalizePath(resource.path, pathCache);
@@ -43,7 +99,9 @@ export async function addResourceDiagnostics(
       const body = event.payload.body as string;
       // ADR-0031 journals "path: detail"; require a path boundary, never a substring in a stack trace.
       const path = normalizePath(body.slice(0, body.indexOf(": ")), pathCache);
-      return path === resourcePath || path.startsWith(`${resourcePath}/`);
+      if (process.platform === "win32") return matchesWindowsPath(resourcePath, path, identityCache);
+      const prefix = resourcePath.endsWith(sep) ? resourcePath : `${resourcePath}${sep}`;
+      return path === resourcePath || path.startsWith(prefix);
     });
     return { ...resource, lastError: error ? {
       sessionId: latest.sessionId, timestamp: error.ts, message: error.payload.body as string,

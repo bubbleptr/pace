@@ -405,6 +405,99 @@ describe("AppFrame", () => {
     });
   });
 
+  it("adds a Windows Project selected by the native directory picker", async () => {
+    const user = userEvent.setup();
+    const invoke = vi.fn(async (command: string) =>
+      command === "select_project_directory" ? "D:\\work\\repo" : null,
+    );
+    window.pace = {
+      invoke: invoke as unknown as PaceRendererApi["invoke"],
+      onBackendEvent: () => () => {},
+      onBrowserEvent: () => () => {},
+      onUpdateEvent: () => () => {},
+      onWindowFocusChanged: () => () => {},
+      onNavigateRequest: () => () => {},
+    };
+
+    renderAppFrame("/projects/pig/sessions", { seedProjects: false });
+    await user.click(await screen.findByRole("button", { name: "Add Project" }));
+
+    expect(invoke).toHaveBeenCalledWith("select_project_directory", undefined);
+    expect(getProjectHeaderButton(screen.getByTestId("sidebar-projects"), "repo")).toBeInTheDocument();
+    expect(getSessionDraft()?.projectId).toBe("D:/work/repo");
+  });
+
+  it("alerts when the Project directory picker fails", async () => {
+    const user = userEvent.setup();
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "select_project_directory") throw new Error("picker failed");
+      return null;
+    });
+    window.pace = {
+      invoke: invoke as unknown as PaceRendererApi["invoke"],
+      onBackendEvent: () => () => {},
+      onBrowserEvent: () => () => {},
+      onUpdateEvent: () => () => {},
+      onWindowFocusChanged: () => () => {},
+      onNavigateRequest: () => () => {},
+    };
+
+    renderAppFrame("/projects/pig/sessions", { seedProjects: false });
+    await user.click(await screen.findByRole("button", { name: "Add Project" }));
+
+    expect(alert).toHaveBeenCalledWith("picker failed");
+    expect(screen.getByRole("button", { name: "Add Project" })).toBeEnabled();
+    alert.mockRestore();
+  });
+
+  it("alerts when Project registration fails", async () => {
+    const user = userEvent.setup();
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const invoke = vi.fn(async (command: string) =>
+      command === "select_project_directory" ? "relative-project" : null,
+    );
+    window.pace = {
+      invoke: invoke as unknown as PaceRendererApi["invoke"],
+      onBackendEvent: () => () => {},
+      onBrowserEvent: () => () => {},
+      onUpdateEvent: () => () => {},
+      onWindowFocusChanged: () => () => {},
+      onNavigateRequest: () => () => {},
+    };
+
+    renderAppFrame("/projects/pig/sessions", { seedProjects: false });
+    await user.click(await screen.findByRole("button", { name: "Add Project" }));
+
+    expect(alert).toHaveBeenCalledWith("Project path must be an absolute local path.");
+    expect(getProjectRegistry()).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Add Project" })).toBeEnabled();
+    alert.mockRestore();
+  });
+
+  it("does not alert when Project selection is cancelled", async () => {
+    const user = userEvent.setup();
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const invoke = vi.fn(async () => null);
+    window.pace = {
+      invoke: invoke as unknown as PaceRendererApi["invoke"],
+      onBackendEvent: () => () => {},
+      onBrowserEvent: () => () => {},
+      onUpdateEvent: () => () => {},
+      onWindowFocusChanged: () => () => {},
+      onNavigateRequest: () => () => {},
+    };
+
+    renderAppFrame("/projects/pig/sessions", { seedProjects: false });
+    await user.click(await screen.findByRole("button", { name: "Add Project" }));
+
+    expect(invoke).toHaveBeenCalledWith("select_project_directory", undefined);
+    expect(alert).not.toHaveBeenCalled();
+    expect(getProjectRegistry()).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Add Project" })).toBeEnabled();
+    alert.mockRestore();
+  });
+
   it("dims a Project whose directory is missing and names the path in a tooltip", async () => {
     const user = userEvent.setup();
     const studyPath = "/Users/void/Documents/study";
@@ -802,6 +895,99 @@ describe("AppFrame", () => {
     expect(within(projectActions!).getByLabelText("Unsent follow-up")).toBeInTheDocument();
     expect(within(projectGroup).queryByText("Draft")).not.toBeInTheDocument();
     expect(projectHeader).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("alerts and preserves the draft when removing a Project would rebind its ID", async () => {
+    const user = userEvent.setup();
+    const first = { id: "C:/identity", path: "C:/first", displayName: "First", addedAt: "2026-06-30T08:00:00.000Z" };
+    const hidden = { id: "C:/identity", path: "C:/second", displayName: "Hidden", addedAt: "2026-06-30T09:00:00.000Z" };
+    window.localStorage.setItem("pigui.projectRegistry.v1", JSON.stringify([first, hidden]));
+    saveSessionDraft(first.id, "Keep this prompt");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    renderAppFrame("/projects/pig/sessions", { seedProjects: false });
+    const projectGroup = await screen.findByTestId("sidebar-projects");
+
+    await user.click(within(projectGroup).getByRole("button", { name: "Project actions for First" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove Project..." }));
+
+    expect(alert).toHaveBeenCalledWith("Cannot remove Project: its ID is shared by another path.");
+    expect(getSessionDraft()).toMatchObject({ projectId: first.id, prompt: "Keep this prompt" });
+    expect(JSON.parse(window.localStorage.getItem("pigui.projectRegistry.v1") ?? "[]")).toEqual([first, hidden]);
+    expect(getProjectHeaderButton(projectGroup, "First")).toBeInTheDocument();
+    alert.mockRestore();
+    confirm.mockRestore();
+  });
+
+  it("alerts and preserves the draft when duplicate Project IDs have the same path", async () => {
+    const user = userEvent.setup();
+    const first = { id: "C:/identity", path: "C:/work/app", displayName: "First", addedAt: "2026-06-30T08:00:00.000Z" };
+    const hidden = { id: "C:/identity", path: "c:/WORK/app/.", displayName: "Hidden", addedAt: "2026-06-30T09:00:00.000Z" };
+    window.localStorage.setItem("pigui.projectRegistry.v1", JSON.stringify([first, hidden]));
+    saveSessionDraft(first.id, "Keep this prompt");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    renderAppFrame("/projects/pig/sessions", { seedProjects: false });
+    const projectGroup = await screen.findByTestId("sidebar-projects");
+
+    await user.click(within(projectGroup).getByRole("button", { name: "Project actions for First" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove Project..." }));
+
+    expect(alert).toHaveBeenCalledWith("Cannot remove Project: its ID is shared by multiple records.");
+    expect(getSessionDraft()).toMatchObject({ projectId: first.id, prompt: "Keep this prompt" });
+    expect(JSON.parse(window.localStorage.getItem("pigui.projectRegistry.v1") ?? "[]")).toEqual([first, hidden]);
+    expect(getProjectHeaderButton(projectGroup, "First")).toBeInTheDocument();
+    alert.mockRestore();
+    confirm.mockRestore();
+  });
+
+  it("alerts instead of selecting an unverified Windows case alias", async () => {
+    const user = userEvent.setup();
+    const first = { id: "C:/work/Repo", path: "C:/work/Repo", displayName: "Repo", addedAt: "2026-06-30T08:00:00.000Z" };
+    window.localStorage.setItem("pigui.projectRegistry.v1", JSON.stringify([first]));
+    saveSessionDraft(first.id, "Keep this prompt");
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const invoke = vi.fn(async (command: string) => command === "select_project_directory" ? "C:/work/repo" : null);
+    window.pace = {
+      invoke: invoke as unknown as PaceRendererApi["invoke"],
+      onBackendEvent: () => () => {},
+      onBrowserEvent: () => () => {},
+      onUpdateEvent: () => () => {},
+      onWindowFocusChanged: () => () => {},
+      onNavigateRequest: () => () => {},
+    };
+    renderAppFrame("/projects/pig/sessions", { seedProjects: false });
+    await user.click(await screen.findByRole("button", { name: "Add Project" }));
+
+    expect(alert).toHaveBeenCalledWith("Cannot verify Project path casing.");
+    expect(getSessionDraft()).toMatchObject({ projectId: first.id, prompt: "Keep this prompt" });
+    expect(JSON.parse(window.localStorage.getItem("pigui.projectRegistry.v1") ?? "[]")).toEqual([first]);
+    alert.mockRestore();
+  });
+
+  it("alerts when adding a hidden Project with a conflicting visible ID", async () => {
+    const user = userEvent.setup();
+    const first = { id: "C:/identity", path: "C:/first", displayName: "First", addedAt: "2026-06-30T08:00:00.000Z" };
+    const hidden = { id: "C:/identity", path: "C:/second", displayName: "Hidden", addedAt: "2026-06-30T09:00:00.000Z" };
+    window.localStorage.setItem("pigui.projectRegistry.v1", JSON.stringify([first, hidden]));
+    saveSessionDraft(first.id, "Keep this prompt");
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const invoke = vi.fn(async (command: string) => command === "select_project_directory" ? "C:/second" : null);
+    window.pace = {
+      invoke: invoke as unknown as PaceRendererApi["invoke"],
+      onBackendEvent: () => () => {},
+      onBrowserEvent: () => () => {},
+      onUpdateEvent: () => () => {},
+      onWindowFocusChanged: () => () => {},
+      onNavigateRequest: () => () => {},
+    };
+    renderAppFrame("/projects/pig/sessions", { seedProjects: false });
+    await user.click(await screen.findByRole("button", { name: "Add Project" }));
+
+    expect(alert).toHaveBeenCalledWith("Project ID already belongs to another path.");
+    expect(getSessionDraft()).toMatchObject({ projectId: first.id, prompt: "Keep this prompt" });
+    expect(JSON.parse(window.localStorage.getItem("pigui.projectRegistry.v1") ?? "[]")).toEqual([first, hidden]);
+    alert.mockRestore();
   });
 
   it("removes a Project from the sidebar after confirmation and clears only the draft target", async () => {

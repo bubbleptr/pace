@@ -73,6 +73,13 @@ function isInside(parent: string, child: string) {
   );
 }
 
+// Compare resolved filesystem casing, not path.relative's case-insensitive Windows comparison.
+function isInsideRealPath(parent: string, child: string) {
+  return process.platform === "win32"
+    ? child === parent || child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`)
+    : isInside(parent, child);
+}
+
 function assertSafeGitPath(path: string) {
   if (
     !path ||
@@ -211,12 +218,12 @@ export async function runGit(input: {
   args: string[];
   allowExitCodes?: number[];
   maxStdoutBytes?: number;
-}): Promise<GitResult> {
+}, spawnProcess: typeof spawn = spawn): Promise<GitResult> {
   const allowExitCodes = input.allowExitCodes ?? [0];
   const maxStdoutBytes = input.maxStdoutBytes ?? 1024 * 1024;
 
   return new Promise((resolveResult, reject) => {
-    const child = spawn("git", input.args, {
+    const child = spawnProcess("git", input.args, {
       cwd: input.cwd,
       env: {
         ...process.env,
@@ -229,13 +236,17 @@ export async function runGit(input: {
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let stdoutBytes = 0;
-    let settled = false;
+    let pendingError: Error | undefined;
 
+    const releasePipes = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
     const finishWithError = (error: Error) => {
-      if (settled) return;
-      settled = true;
+      if (pendingError) return;
+      pendingError = error;
       child.kill("SIGKILL");
-      reject(error);
+      if (child.exitCode !== null || child.signalCode !== null) releasePipes();
     };
     const timer = setTimeout(() => {
       finishWithError(
@@ -244,6 +255,7 @@ export async function runGit(input: {
     }, GIT_TIMEOUT_MS);
 
     child.stdout.on("data", (chunk: Buffer) => {
+      if (pendingError) return;
       stdoutBytes += chunk.byteLength;
       if (stdoutBytes > maxStdoutBytes) {
         finishWithError(
@@ -262,10 +274,17 @@ export async function runGit(input: {
       }
     });
     child.on("error", finishWithError);
+    child.on("exit", () => {
+      // Descendants may inherit the pipes. Release our ends only after Git has
+      // exited, so its checkout directory is no longer held open on Windows.
+      if (pendingError) releasePipes();
+    });
     child.on("close", (exitCode) => {
       clearTimeout(timer);
-      if (settled) return;
-      settled = true;
+      if (pendingError) {
+        reject(pendingError);
+        return;
+      }
       const result = {
         stdout: Buffer.concat(stdout),
         stderr: Buffer.concat(stderr),
@@ -314,7 +333,7 @@ function parseNumstat(output: Buffer) {
 }
 
 function scopedPathspec(repositoryRoot: string, diffRoot: string) {
-  const path = relative(repositoryRoot, diffRoot);
+  const path = relative(repositoryRoot, diffRoot).split(sep).join("/");
 
   return path ? ["--", literalPathspec(path)] : [];
 }
@@ -326,7 +345,7 @@ function displayPath(repositoryRoot: string, diffRoot: string, repoPath: string)
     throw new Error("Git returned a changed-file path outside the Session diff root.");
   }
 
-  return relative(diffRoot, absolutePath) || repoPath;
+  return relative(diffRoot, absolutePath).split(sep).join("/") || repoPath;
 }
 
 function assertLocalBranchName(branch: string) {
@@ -345,7 +364,7 @@ async function inspectCheckout(input: {
   const checkoutRoot = await realpath(input.checkoutRoot);
   const diffRoot = await realpath(input.diffRoot);
 
-  if (!isInside(checkoutRoot, diffRoot)) {
+  if (!isInsideRealPath(checkoutRoot, diffRoot)) {
     throw new Error("Session diff root must be inside its execution checkout.");
   }
 
@@ -369,7 +388,7 @@ async function inspectCheckout(input: {
     topLevelResult.stdout.toString("utf8").trim(),
   );
 
-  if (!isInside(checkoutRoot, repositoryRoot) || !isInside(repositoryRoot, diffRoot)) {
+  if (!isInsideRealPath(checkoutRoot, repositoryRoot) || !isInsideRealPath(repositoryRoot, diffRoot)) {
     throw new Error("Session Git repository must stay inside its execution checkout.");
   }
 

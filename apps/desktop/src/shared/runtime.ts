@@ -20,6 +20,8 @@ declare global {
 }
 
 export type PaceRendererApi = {
+  /** Synchronous host platform, available before the document is initialized. */
+  readonly platform?: string;
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
   onBackendEvent(listener: (event: BackendRpcEvent) => void): () => void;
   /** Embedded browser view events; main-process only, never the backend. */

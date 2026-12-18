@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { transpile } from "typescript";
 
 function readProjectFile(path: string) {
   return readFileSync(join(process.cwd(), path), "utf8");
@@ -98,6 +99,36 @@ describe("Electron shell", () => {
     expect(main).toContain('input.command === "select_project_directory"');
     expect(main).toContain('title: "Select Project"');
     expect(main).toContain('properties: ["openDirectory"]');
+  });
+
+  it("selects local skill directories on every platform without breaking file selection", async () => {
+    const main = readProjectFile("apps/desktop/electron/main.ts");
+    const start = main.indexOf('    if (input.command === "select_local_resource")');
+    const end = main.indexOf('    if (input.command === "select_project_directory")', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const handler = new Function("input", "process", "mainWindow", "BrowserWindow", "dialog", transpile(main.slice(start, end)));
+    for (const platform of ["win32", "linux", "darwin"]) {
+      const options: Array<{ properties: string[]; filters?: unknown }> = [];
+      const dialog = { showOpenDialog: async (value: { properties: string[]; filters?: unknown }) => {
+        options.push(value);
+        return { canceled: false, filePaths: ["chosen"] };
+      } };
+      const run = (args?: Record<string, unknown>) => handler({ command: "select_local_resource", args }, { platform }, null, { getFocusedWindow: () => null }, dialog);
+      expect(await run({ kind: "directory" })).toBe("chosen");
+      expect(options[0].properties).toEqual(["openDirectory"]);
+      expect(options[0].filters).toBeUndefined();
+      expect(await run()).toBe("chosen");
+      expect(options[1].properties).toEqual(platform === "darwin" ? ["openFile", "openDirectory"] : ["openFile"]);
+      expect(options[1].filters).toBeDefined();
+      const owner = {};
+      const showOpenDialog = async (window: object, value: { properties: string[] }) => {
+        expect(window).toBe(owner);
+        expect(value.properties).toEqual(["openDirectory"]);
+        return { canceled: true, filePaths: ["ignored"] };
+      };
+      expect(await handler({ command: "select_local_resource", args: { kind: "directory" } }, { platform }, owner, {}, { showOpenDialog })).toBeNull();
+    }
   });
 
   it("reveals Projects in Finder through the main process", () => {

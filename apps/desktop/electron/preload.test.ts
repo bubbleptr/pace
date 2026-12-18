@@ -25,7 +25,13 @@ describe("renderer preload", () => {
     rootGetter.mockReturnValue(null as unknown as HTMLElement);
 
     await expect(import("./preload")).resolves.toBeDefined();
-    expect(exposeInMainWorld).toHaveBeenCalledWith("pace", expect.any(Object));
+    expect(exposeInMainWorld).toHaveBeenCalledWith(
+      "pace",
+      expect.objectContaining({ platform: "darwin" }),
+    );
+    const api = exposeInMainWorld.mock.lastCall?.[1];
+    expect(Object.isFrozen(api)).toBe(true);
+    expect(root.dataset.piguiPlatform).toBeUndefined();
 
     rootGetter.mockReturnValue(root);
     window.dispatchEvent(new Event("DOMContentLoaded"));

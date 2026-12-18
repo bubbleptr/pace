@@ -1,7 +1,7 @@
 name: Checks
 
-# Fast static checks on every PR. Tests, packaging and E2E stay in the manual
-# macOS validation workflow (ci.yml).
+# Static checks and focused Windows compatibility tests on every PR.
+# Packaging and full E2E stay in the manual validation workflow (ci.yml).
 on:
   pull_request:
   push:
@@ -36,3 +36,57 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run lint
+
+  windows-compatibility:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PACE_DATA_DIR: ${{ runner.temp }}/pace-unit-data
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.12'
+      - run: bun install --frozen-lockfile
+      - run: node --test scripts/test-package-windows.mjs scripts/test-stage-node-pty.mjs
+      - name: Windows compatibility regression tests
+        run: >-
+          bun run test --maxWorkers=1 --testTimeout=30000 --hookTimeout=30000
+          apps/desktop/src/entities/checkout/execution-checkout.test.ts
+          apps/desktop/src/entities/checkout/execution-checkout-client.test.ts
+          apps/desktop/src/entities/project/project-registry.test.ts
+          apps/desktop/electron/preload.test.ts
+          apps/desktop/src/entities/session/inline-file-refs.test.ts
+          apps/desktop/src/entities/session/session-change-link.test.ts
+          apps/desktop/src/entities/session/session-runtime-model.test.ts
+          apps/desktop/src/entities/session/use-inline-file-refs.test.ts
+          apps/desktop/src/pages/packages/marketplace.test.tsx
+          apps/desktop/src/app/electron-shell.test.ts
+          apps/desktop/src/widgets/session-dock/session-terminal-panel.test.tsx
+          packages/backend/src/drivers/terminal.test.ts
+          packages/backend/src/drivers/pi-sdk-driver.test.ts
+          packages/backend/src/gateway/runtime-gateway.test.ts
+          packages/backend/src/workspace/environment-preflight.test.ts
+          packages/backend/src/workspace/execution-checkout.test.ts
+          packages/backend/src/workspace/open-url.test.ts
+          packages/backend/src/workspace/open-url-ui.test.tsx
+          packages/backend/src/workspace/resource-diagnostics.test.ts
+          packages/backend/src/workspace/session-changes.test.ts
+          packages/backend/src/workspace/session-files.test.ts
+      - name: Local resource regression tests
+        run: >-
+          bun run test packages/backend/src/workspace/resource-management.test.ts
+          -t 'local resource' --maxWorkers=1 --testTimeout=30000 --hookTimeout=30000
+      - name: Project picker regression tests
+        run: >-
+          bun run test apps/desktop/src/widgets/app-frame/app-frame.test.tsx
+          -t 'native directory picker|Project directory picker fails|Project registration fails|Project selection is cancelled|alerts and preserves the draft|alerts when adding a hidden Project|duplicate Project records'

@@ -13,6 +13,9 @@ describe("isInlineFileCandidate", () => {
     "src/a.ts:12:4",
     "a.md#L12-L15",
     "dir/deep/file.test.tsx",
+    "src\\a.ts",
+    "D:\\repo\\src\\a.ts:12",
+    "\\\\server\\share\\src\\a.ts#L2",
     // Looks like a call, not a path — accepted here; the existence check is
     // what keeps it from rendering as a link.
     "console.log",
@@ -31,7 +34,6 @@ describe("isInlineFileCandidate", () => {
     "-x.ts",
     "https://x/y.ts",
     "file.ts .ts",
-    "src\\a.ts",
     "file.",
     "a.ts:abc",
     `${"a".repeat(257)}.tsx`,

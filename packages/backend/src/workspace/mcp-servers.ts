@@ -23,7 +23,7 @@ import type {
   McpServerProbe,
   McpServerState,
 } from "@pace/core";
-import { openUrlInBrowser } from "./open-url";
+import { oauthBrowserUnavailableReason, openUrlInBrowser } from "./open-url";
 
 // @pace/core re-declares Pi's exposure union so the renderer never imports the
 // engine. Both directions are asserted: a Pi release that widens or narrows it
@@ -197,6 +197,10 @@ export function createMcpServersService(
 
     async login(name) {
       requiredName(name);
+      // Pi does not await its opener callback; reject before starting its flow,
+      // including when an injected opener cannot be verified as safe.
+      const unavailable = oauthBrowserUnavailableReason();
+      if (unavailable) return { ok: false, message: unavailable };
       return toActionResult(
         await runCommand(["login", name, "--timeout", "120"]),
       );

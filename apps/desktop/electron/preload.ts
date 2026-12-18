@@ -5,7 +5,8 @@ import type { PaceRendererApi } from "@/shared/runtime";
 import { navigateRequestChannel, type NavigateRequest } from "@/shared/navigate-protocol";
 import { updateEventChannel, type UpdateStatus } from "@/shared/update-protocol";
 
-const api: PaceRendererApi = {
+const api: PaceRendererApi = Object.freeze({
+  platform: process.platform,
   invoke(command, args) {
     return ipcRenderer.invoke("pigui:invoke", { command, args });
   },
@@ -64,7 +65,7 @@ const api: PaceRendererApi = {
       ipcRenderer.removeListener(navigateRequestChannel, handler);
     };
   },
-};
+} satisfies PaceRendererApi);
 
 contextBridge.exposeInMainWorld("pace", api);
 

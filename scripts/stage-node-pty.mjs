@@ -13,6 +13,14 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// The Windows packaging entry point specifies its target explicitly. Check the
+// actual staging process too, in case it runs under a different Node binary.
+if (process.argv.slice(2).includes("--target=win32-x64") &&
+    (process.platform !== "win32" || process.arch !== "x64")) {
+  console.error(`[stage-node-pty] Windows x64 packaging requires win32/x64 (received ${process.platform}/${process.arch}).`);
+  process.exit(1);
+}
+
 const desktopDirectory = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",

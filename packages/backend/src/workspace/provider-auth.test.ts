@@ -90,9 +90,15 @@ async function isolateFromHostEnvironment() {
   vi.stubEnv("HOME", await mkdtemp(join(tmpdir(), "pigui-provider-auth-home-")));
 }
 
+const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+function simulateNonWindowsOAuth() {
+  Object.defineProperty(process, "platform", { ...originalPlatform, value: "darwin" });
+}
+
 describe("provider auth service", () => {
   beforeEach(isolateFromHostEnvironment);
   afterEach(() => {
+    Object.defineProperty(process, "platform", originalPlatform);
     vi.unstubAllEnvs();
   });
 
@@ -199,6 +205,7 @@ describe("provider auth service", () => {
   });
 
   it("defaults Codex subscription login to the browser OAuth method", async () => {
+    simulateNonWindowsOAuth();
     const agentDir = await tempAgentDir();
     let selected: string | undefined;
     const runtime: ProviderAuthRuntime = {
@@ -241,6 +248,7 @@ describe("provider auth service", () => {
   // agent host ID and rejects the login when it is missing, so every login must
   // send one and every later login must send the same one.
   it("keeps one ChatGPT device ID for the installation", async () => {
+    simulateNonWindowsOAuth();
     const agentDir = await tempAgentDir();
 
     const first = await deviceIdFromLogin(agentDir);
@@ -258,6 +266,7 @@ describe("provider auth service", () => {
   });
 
   it("refuses the login when the installation ID cannot be saved", async () => {
+    simulateNonWindowsOAuth();
     const agentDir = await tempAgentDir();
     await writeFile(join(agentDir, "settings.json"), "{ not json", "utf8");
     const login = vi.fn(deviceIdCapturingRuntime(agentDir, () => {}).login);
@@ -271,6 +280,7 @@ describe("provider auth service", () => {
   });
 
   it("reuses the device ID the Pi TUI stored for this installation", async () => {
+    simulateNonWindowsOAuth();
     const agentDir = await tempAgentDir();
     await writeFile(
       join(agentDir, "settings.json"),
@@ -314,6 +324,7 @@ describe("provider auth service", () => {
   });
 
   it("opens the xAI device-code verification URI on subscription login", async () => {
+    simulateNonWindowsOAuth();
     const agentDir = await tempAgentDir();
     const opened: string[] = [];
     const runtime: ProviderAuthRuntime = {

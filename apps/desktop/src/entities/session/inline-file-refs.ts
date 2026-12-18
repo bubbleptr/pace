@@ -20,14 +20,13 @@ export function isInlineFileCandidate(code: string): boolean {
   if (
     /\s/.test(code) ||
     code.includes("://") ||
-    code.includes("\\") ||
     code.startsWith("-") ||
     code.startsWith("@")
   ) {
     return false;
   }
   const path = code.replace(LINE_SUFFIX, "");
-  return FILE_EXTENSION.test(path.slice(path.lastIndexOf("/") + 1));
+  return FILE_EXTENSION.test(path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1));
 }
 
 const INLINE_CODE = /`([^`\n]+)`/g;

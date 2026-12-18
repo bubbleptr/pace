@@ -67,6 +67,14 @@ function toPosixPath(path: string) {
   return path.split(sep).join("/");
 }
 
+function isGitMetadataName(name: string) {
+  return (process.platform === "win32" || process.platform === "darwin" ? name.toLowerCase() : name) === ".git";
+}
+
+function isGitMetadataPath(root: string, path: string) {
+  return relative(root, path).split(sep).some(isGitMetadataName);
+}
+
 /**
  * Resolves a renderer-supplied relative path to a real filesystem path that
  * is guaranteed to sit under the (real) diff root. The lexical check catches
@@ -79,13 +87,20 @@ async function resolveInsideRoot(diffRoot: string, path: string) {
     const root = await realpath(diffRoot);
     const lexical = resolve(root, path);
 
-    if (!isInside(root, lexical) || relative(root, lexical).split(sep)[0] === ".git") {
+    if (!isInside(root, lexical) || isGitMetadataPath(root, lexical)) {
       throw new Error(`Session file path "${path}" is outside the diff root.`);
     }
 
     const target = await realpath(lexical);
 
-    if (!isInside(root, target)) {
+    // `path.relative` on Windows compares case-insensitively, even inside
+    // case-sensitive NTFS directories. Both paths here are realpaths, so use
+    // their filesystem-resolved casing to prevent a differently-cased sibling
+    // junction from being mistaken for a descendant.
+    const realTargetIsInside = process.platform === "win32"
+      ? target === root || target.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)
+      : isInside(root, target);
+    if (!realTargetIsInside || isGitMetadataPath(root, target)) {
       throw new Error(`Session file path "${path}" is outside the diff root.`);
     }
 
@@ -144,7 +159,7 @@ export function createNodeSessionFilesReader(
 
       const dirents = await readdir(target, { withFileTypes: true });
       const entries: SessionDirectoryEntry[] = dirents
-        .filter((dirent) => dirent.name !== ".git")
+        .filter((dirent) => !isGitMetadataName(dirent.name))
         .map((dirent) => ({
           name: dirent.name,
           path: relativePath ? `${relativePath}/${dirent.name}` : dirent.name,

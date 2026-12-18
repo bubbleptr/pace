@@ -31,6 +31,11 @@ import {
 
 const defaultTerminalSize = { cols: 80, rows: 24 };
 
+function withPendingExit(instance: TerminalInstanceInfo, exits: Map<string, number>): TerminalInstanceInfo {
+  const exitCode = exits.get(instance.terminalId);
+  return exitCode === undefined ? instance : { ...instance, status: "exited", exitCode };
+}
+
 /**
  * The xterm view for one instance. Mount order matters: subscribe first so no
  * output is missed, then attach and replay the backend's scrollback buffer.
@@ -154,6 +159,8 @@ function TerminalSessionContent({ sessionId, onInstancesChange }: Props) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [isOpening, setIsOpening] = useState(false);
   const openingRef = useRef(false);
+  // Events can precede the IPC snapshot that first introduces an instance.
+  const pendingExitsRef = useRef<Map<string, number> | null>(null);
   // Reused for every new shell so it starts at the viewport's current
   // geometry instead of a guess that immediately resizes.
   const lastSizeRef = useRef(defaultTerminalSize);
@@ -167,6 +174,8 @@ function TerminalSessionContent({ sessionId, onInstancesChange }: Props) {
     }
 
     let cancelled = false;
+    const pendingExits = new Map<string, number>();
+    pendingExitsRef.current = pendingExits;
     setUnavailable(false);
     setActionError(null);
     setInstances(null);
@@ -178,22 +187,30 @@ function TerminalSessionContent({ sessionId, onInstancesChange }: Props) {
         if (cancelled) {
           return;
         }
-        setInstances(list);
+        setInstances(list.map((instance) => withPendingExit(instance, pendingExits)));
         setActiveTerminalId(list[0]?.terminalId ?? null);
       } catch {
         if (!cancelled) {
           setUnavailable(true);
           setInstances([]);
         }
+      } finally {
+        if (pendingExitsRef.current === pendingExits) {
+          pendingExitsRef.current = null;
+        }
       }
     })();
 
     return () => {
       cancelled = true;
+      if (pendingExitsRef.current === pendingExits) {
+        pendingExitsRef.current = null;
+      }
     };
   }, [sessionId]);
 
   const markExited = useCallback((terminalId: string, exitCode: number) => {
+    pendingExitsRef.current?.set(terminalId, exitCode);
     setInstances((current) =>
       current?.map((instance) =>
         instance.terminalId === terminalId
@@ -222,18 +239,24 @@ function TerminalSessionContent({ sessionId, onInstancesChange }: Props) {
   const openNewTerminal = async () => {
     if (openingRef.current) return;
     openingRef.current = true;
+    const pendingExits = new Map<string, number>();
+    pendingExitsRef.current = pendingExits;
     setIsOpening(true);
     setActionError(null);
 
     try {
       const created = await openTerminal({ sessionId, ...lastSizeRef.current });
-      setInstances((current) => [...(current ?? []), created]);
+      const reconciled = withPendingExit(created, pendingExits);
+      setInstances((current) => [...(current ?? []), reconciled]);
       setActiveTerminalId(created.terminalId);
     } catch (error) {
       setActionError(
         error instanceof Error ? error.message : "A new terminal could not be opened.",
       );
     } finally {
+      if (pendingExitsRef.current === pendingExits) {
+        pendingExitsRef.current = null;
+      }
       openingRef.current = false;
       setIsOpening(false);
     }

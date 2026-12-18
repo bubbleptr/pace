@@ -708,6 +708,15 @@ async function dispatchRequest(input: {
       );
       return Object.fromEntries(roots.map((root, index) => [root, exists[index]]));
     }
+    case "resolve_git_project": {
+      if (!input.gitClient.resolveGitProject) {
+        throw new Error("Git project resolution is not available");
+      }
+      return input.gitClient.resolveGitProject({
+        projectRoot: requiredString(params.projectRoot, "projectRoot"),
+        repoRoot: params.repoRoot === undefined ? undefined : requiredString(params.repoRoot, "repoRoot"),
+      });
+    }
     case "is_git_repository":
       return input.gitClient.isGitRepository(requiredString(params.repoRoot, "repoRoot"));
     case "add_detached_worktree":
@@ -715,6 +724,7 @@ async function dispatchRequest(input: {
         repoRoot: string;
         checkoutRoot: string;
         sessionId: string;
+        projectRelativePath?: string;
         baseRef?: string;
       });
       return null;

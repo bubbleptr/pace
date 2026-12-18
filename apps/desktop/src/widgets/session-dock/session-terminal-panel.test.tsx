@@ -278,6 +278,42 @@ describe("SessionTerminalPanel", () => {
     expect(bridge.invoke.mock.calls.some(([command]) => command === "open_terminal")).toBe(false);
   });
 
+  it("retains an exit received before the create response", async () => {
+    const bridge = setupTerminalBridge();
+    const onInstancesChange = vi.fn();
+    const user = userEvent.setup();
+    render(<SessionTerminalPanel sessionId="session-1" onInstancesChange={onInstancesChange} />);
+    await screen.findByText("No terminals open");
+
+    let resolveCreate = (_value: ReturnType<typeof runningTerminal>) => {};
+    bridge.invoke.mockImplementationOnce(() => new Promise((resolve) => { resolveCreate = resolve; }));
+    await user.click(screen.getByRole("button", { name: "New terminal" }));
+    bridge.emit("terminal_exit", { terminalId: "term-new-1", exitCode: 7 });
+    await act(async () => resolveCreate(runningTerminal("term-new-1")));
+
+    expect(await screen.findByRole("tab", { name: /Terminal 1.*\(exited\)/ })).toBeInTheDocument();
+    await waitFor(() => expect(onInstancesChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ terminalId: "term-new-1", status: "exited", exitCode: 7 }),
+    ]));
+    await waitFor(() => expect(document.querySelector(".xterm-rows")?.textContent).toContain("process exited with code 7"));
+  });
+
+  it("retains an exit received before the initial list response", async () => {
+    const bridge = setupTerminalBridge();
+    const onInstancesChange = vi.fn();
+    let resolveList = (_value: ReturnType<typeof runningTerminal>[]) => {};
+    bridge.invoke.mockImplementationOnce(() => new Promise((resolve) => { resolveList = resolve; }));
+    render(<SessionTerminalPanel sessionId="session-1" onInstancesChange={onInstancesChange} />);
+    expect(bridge.invoke).toHaveBeenCalledWith("list_terminals", { sessionId: "session-1" });
+    bridge.emit("terminal_exit", { terminalId: "term-a", exitCode: 3 });
+    await act(async () => resolveList([runningTerminal("term-a")]));
+
+    expect(await screen.findByRole("tab", { name: /Terminal 1.*\(exited\)/ })).toBeInTheDocument();
+    await waitFor(() => expect(onInstancesChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ terminalId: "term-a", status: "exited", exitCode: 3 }),
+    ]));
+  });
+
   it("mutes an instance's tab when its process exits", async () => {
     const bridge = setupTerminalBridge([runningTerminal("term-a")]);
 
