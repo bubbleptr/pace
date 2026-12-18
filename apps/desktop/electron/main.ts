@@ -163,6 +163,19 @@ function createMainWindow() {
   mainWindow.on("focus", () => {
     mainWindow?.webContents.send("pigui:window-focus");
   });
+  // Clearing the default menu bar also clears the accelerators it provided.
+  // Keep DevTools reachable while developing, without bringing the menu back.
+  if (!app.isPackaged) {
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      const isDevToolsShortcut =
+        input.type === "keyDown" &&
+        (input.key === "F12" ||
+          (input.control && input.shift && input.key.toLowerCase() === "i"));
+      if (!isDevToolsShortcut) return;
+      event.preventDefault();
+      mainWindow?.webContents.toggleDevTools();
+    });
+  }
   mainWindow.webContents.on("did-start-navigation", (event) => {
     // Reload does not run React cleanup; native pages outlive the renderer.
     if (event.isMainFrame && !event.isSameDocument) {
