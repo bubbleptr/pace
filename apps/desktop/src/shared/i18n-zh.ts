@@ -5,7 +5,7 @@
  * so a missing entry degrades to English instead of leaking a key. Values may
  * contain `{name}` placeholders that `translate()` fills from the params.
  */
-export const zhCN: Record<string, string> = {
+export const settingsZhCN: Record<string, string> = {
   // Settings shell
   Settings: "设置",
   "Settings sections": "设置分区",
@@ -17,6 +17,32 @@ export const zhCN: Record<string, string> = {
   Changelog: "更新日志",
   "About & Updates": "关于与更新",
   About: "关于",
+
+  // Appearance / theme section
+  Appearance: "外观",
+  "Choose the colors Pace uses for its interface.": "选择 Pace 界面使用的配色。",
+  Theme: "主题",
+  "Color mode": "明暗模式",
+  "Follow system": "跟随系统",
+  "Follow the operating system.": "跟随操作系统的外观设置。",
+  "Light mode": "浅色",
+  "Always use light surfaces.": "始终使用浅色界面。",
+  "Dark mode": "深色",
+  "Always use dark surfaces.": "始终使用深色界面。",
+  "This theme always uses dark colors.": "该主题固定使用深色配色。",
+  "The theme applies immediately and is remembered on this device.":
+    "主题切换立即生效，并会记住在本机的选择。",
+  "Pace's original restrained grayscale look.": "Pace 原有的克制灰阶配色。",
+  "Atom's classic blue-gray palette with soft syntax colors.":
+    "Atom 经典蓝灰底色与柔和的语法高亮。",
+  "A cooler, higher-contrast take on One Dark from VS Code.":
+    "VS Code 版 One Dark，色调更冷、对比更强。",
+  "Vivid purple, pink and cyan on a deep violet-gray base.":
+    "深紫灰底上的明亮紫、粉、青配色。",
+  "Muted arctic blues with a calm, low-contrast accent.":
+    "柔和的极地蓝与低对比强调色。",
+  "GitHub's near-black surfaces and bright blue links.":
+    "GitHub 近黑底色与明亮蓝色链接。",
 
   // Language section
   Language: "界面语言",
@@ -84,6 +110,10 @@ export const zhCN: Record<string, string> = {
   "API key (leave blank to keep current)": "API 密钥（留空则保持当前密钥）",
   "API key": "API 密钥",
   "One model per line:": "每行一个模型：",
+  "Image input (input)": "图片输入（input）",
+  "Select every model that can read attached images. Selected models get input: [text, image] in models.json.":
+    "勾选所有支持读取图片的模型，勾选后会在 models.json 中写入 input: [text, image]。",
+  "{count} model(s) accept images": "{count} 个模型支持图片输入",
   "Save changes": "保存修改",
   Cancel: "取消",
   "Key: {hint} · {count} model(s)": "密钥：{hint} · {count} 个模型",

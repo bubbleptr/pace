@@ -8,7 +8,7 @@ type AppMenuTemplateDependencies = {
 
 type AppMenuApi<TMenu> = {
   buildFromTemplate: (template: MenuItemConstructorOptions[]) => TMenu;
-  setApplicationMenu: (menu: TMenu) => void;
+  setApplicationMenu: (menu: TMenu | null) => void;
 };
 
 type AppMenuDependencies<TMenu> = AppMenuTemplateDependencies & {
@@ -19,6 +19,11 @@ type AppMenuDependencies<TMenu> = AppMenuTemplateDependencies & {
 /**
  * Pure menu shape so unit tests can assert darwin vs other platforms without
  * loading Electron. `installAppMenu` is the only function that touches Menu.
+ *
+ * An empty template means "no menu at all" off darwin, not "leave Electron's
+ * default alone": without an explicit setApplicationMenu(null), win32/linux
+ * keep the stock File / Edit / View / Window / Help bar (visible once the
+ * window uses a native frame).
  */
 export function buildAppMenuTemplate({
   platform,
@@ -67,6 +72,7 @@ export function installAppMenu<TMenu>(options: AppMenuDependencies<TMenu>) {
   });
 
   if (template.length === 0) {
+    menu.setApplicationMenu(null);
     return;
   }
 

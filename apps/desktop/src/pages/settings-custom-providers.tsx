@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
@@ -35,6 +36,8 @@ type FormState = {
   apiFormat: CustomProviderApiFormat;
   apiKey: string;
   modelsText: string;
+  /** Model ids whose models.json `input` should include "image". */
+  imageModels: string[];
 };
 
 function emptyForm(): FormState {
@@ -45,10 +48,14 @@ function emptyForm(): FormState {
     apiFormat: "openai-completions",
     apiKey: "",
     modelsText: "",
+    imageModels: [],
   };
 }
 
-function formFrom(item: CustomProviderListItem): FormState {
+/** Legacy text marker, still read so old drafts keep their declaration. */
+const IMAGE_INPUT_MARKERS = new Set(["image", "vision"]);
+
+export function formFrom(item: CustomProviderListItem): FormState {
   return {
     id: item.id,
     name: item.name,
@@ -57,26 +64,43 @@ function formFrom(item: CustomProviderListItem): FormState {
     apiKey: "",
     modelsText: item.models
       .map((model) =>
-        [model.id, model.name, model.contextWindow]
-          .filter((value) => value !== undefined && value !== "")
-          .join("|"),
+        [model.id, model.name ?? "", model.contextWindow ?? ""]
+          .join("|")
+          .replace(/\|+$/, ""),
       )
       .join("\n"),
+    imageModels: item.models
+      .filter((model) => model.supportsImages)
+      .map((model) => model.id),
   };
 }
 
-/** Parse "id|name|contextWindow" lines into model definitions. */
-function parseModels(text: string): CustomProviderModel[] {
+/** Parse "id|name|contextWindow" lines, then apply the image-input multi-select. */
+export function parseModels(
+  text: string,
+  imageModels: readonly string[] = [],
+): CustomProviderModel[] {
+  const selected = new Set(imageModels);
   return text
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [id, name, contextWindow] = line.split("|").map((part) => part?.trim());
+      const [id, name, contextWindow, modality] = line
+        .split("|")
+        .map((part) => part?.trim());
       const model: CustomProviderModel = { id: id ?? "" };
       if (name) model.name = name;
       const window = Number(contextWindow);
       if (Number.isFinite(window) && window > 0) model.contextWindow = window;
+      // The checkbox list is the source of truth; a 4th-column marker left
+      // over in an old draft still counts so editing never silently drops it.
+      if (
+        selected.has(model.id) ||
+        (modality && IMAGE_INPUT_MARKERS.has(modality.toLowerCase()))
+      ) {
+        model.supportsImages = true;
+      }
       return model;
     });
 }
@@ -95,6 +119,9 @@ function ProviderForm({
   const [form, setForm] = useState<FormState>(initial);
   const [error, setError] = useState<string | null>(null);
   const isEdit = Boolean(initial.id && initial.name);
+  // The image-input multi-select mirrors the model lines above it.
+  const modelIds = [...new Set(parseModels(form.modelsText).map((model) => model.id))];
+  const selectedImageModels = form.imageModels.filter((id) => modelIds.includes(id));
 
   const saveMutation = useMutation({
     mutationFn: () => {
@@ -104,7 +131,7 @@ function ProviderForm({
         baseUrl: form.baseUrl.trim(),
         apiFormat: form.apiFormat,
         apiKey: form.apiKey,
-        models: parseModels(form.modelsText),
+        models: parseModels(form.modelsText, form.imageModels),
         ...(isEdit ? { previousId: initial.id } : {}),
       };
       return invoke<CustomProviderReport>("upsert_custom_provider", { input });
@@ -182,6 +209,21 @@ function ProviderForm({
           placeholder={"gpt-4o | GPT-4o | 128000\nclaude-sonnet-4 | Sonnet | 200000"}
           style={{ width: "100%", fontFamily: "monospace" }}
         />
+        {modelIds.length > 0 ? (
+          <CheckboxList
+            label={t("Image input (input)")}
+            description={t(
+              "Select every model that can read attached images. Selected models get input: [text, image] in models.json.",
+            )}
+            value={selectedImageModels}
+            onChange={(values) => update({ imageModels: values })}
+            data-testid="custom-provider-image-input"
+          >
+            {modelIds.map((id) => (
+              <CheckboxListItem key={id} value={id} label={id} />
+            ))}
+          </CheckboxList>
+        ) : null}
         {error ? (
           <Text as="p" type="supporting" role="alert" style={{ color: "var(--danger)" }}>
             {error}
@@ -239,6 +281,11 @@ function CustomProviderCard({
             {t("Key: {hint} · {count} model(s)", {
               hint: provider.keyHint ?? t("not set"),
               count: provider.models.length,
+            })}
+          </Text>
+          <Text as="p" type="supporting">
+            {t("{count} model(s) accept images", {
+              count: provider.models.filter((model) => model.supportsImages).length,
             })}
           </Text>
         </VStack>

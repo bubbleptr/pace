@@ -149,7 +149,7 @@ function PromptComposerInput({
   );
 
   // Astryx only searches a trigger's source on input events, so a catalog
-  // that resolves while the menu is already open ("/" typed before
+  // that resolves while the menu is already open ("@" typed before
   // list_prompt_commands returned) would stay empty forever. Re-dispatching
   // input on trigger-list change re-runs detection against the fresh
   // trigger; upstream the emit is a no-op because the serialized value is

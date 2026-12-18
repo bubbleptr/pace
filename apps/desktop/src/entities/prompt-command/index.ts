@@ -1,10 +1,12 @@
 export {
   INSERT_CATALOG_KIND,
+  COMMAND_TRIGGER_CHARACTER,
   commandToken,
+  commandTrigger,
+  commandTriggerActive,
   insertCatalogs,
   leadingCommandMatch,
-  slashTrigger,
-  slashTriggerActive,
+  mergeCommandTrigger,
   validateCommandSubmit,
   type LeadingCommandMatch,
 } from "./prompt-command-tokens";

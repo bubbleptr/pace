@@ -12,7 +12,7 @@ import {
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
-import { useCallback, useEffect, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, type ReactNode, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
@@ -50,6 +50,15 @@ import { useUpdateStatus } from "@/entities/update/use-update-status";
 import { isModelVisible } from "@/entities/model/model-selector/model-selector-logic";
 import { invoke, revealProjectInFinder } from "@/shared/runtime";
 import { languageOptions, translate, useTranslation } from "@/shared/i18n";
+import {
+  colorModeOptions,
+  resolveColorMode,
+  themeOption,
+  themeOptions,
+  useAppearance,
+  type ColorMode,
+  type ThemeId,
+} from "@/shared/theme";
 import type { UpdateStatus } from "@/shared/update-protocol";
 import {
   showsSubscriptionCard,
@@ -931,6 +940,121 @@ function ChatsSettingsSection({ enabled }: { enabled: boolean }) {
   );
 }
 
+/**
+ * Color theme + light/dark mode. The picker is a small radio group of swatch
+ * cards so a palette can be judged before it is applied; <Theme> picks up the
+ * saved preference from the same store without a restart.
+ */
+function AppearanceSettingsSection() {
+  const { t } = useTranslation();
+  const { theme, mode, effectiveMode, setTheme, setMode } = useAppearance();
+  const groupRef = useRef<HTMLDivElement>(null);
+  const forcedMode = themeOption(theme).forcedMode;
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(event.key)) {
+      return;
+    }
+    event.preventDefault();
+    const buttons = Array.from(
+      groupRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [],
+    );
+    if (buttons.length === 0) return;
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+    const next = buttons[(current + step + buttons.length) % buttons.length];
+    next.focus();
+    setTheme(next.dataset.themeId as ThemeId);
+  };
+
+  return (
+    <VStack
+      as="section"
+      aria-labelledby="settings-appearance-heading"
+      gap={3}
+      data-testid="settings-appearance"
+    >
+      <VStack gap={2}>
+        <Heading level={3} id="settings-appearance-heading">
+          {t("Appearance")}
+        </Heading>
+        <Text as="p" type="supporting">
+          {t("Choose the colors Pace uses for its interface.")}
+        </Text>
+      </VStack>
+      <div
+        ref={groupRef}
+        role="radiogroup"
+        aria-label={t("Theme")}
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+          gap: "var(--spacing-3)",
+        }}
+        onKeyDown={onKeyDown}
+      >
+        {themeOptions.map((option) => (
+          <button
+            className="pigui-theme-option"
+            type="button"
+            role="radio"
+            aria-checked={theme === option.id}
+            data-testid={`theme-option-${option.id}`}
+            data-theme-id={option.id}
+            key={option.id}
+            onClick={() => setTheme(option.id)}
+          >
+            <span className="pigui-theme-swatches" aria-hidden="true">
+              {option.swatches.map((color) => (
+                <span
+                  className="pigui-theme-swatch"
+                  key={color}
+                  style={{ backgroundColor: color }}
+                />
+              ))}
+            </span>
+            <Text type="body" size="sm" weight="semibold">
+              {option.label}
+            </Text>
+            <Text type="supporting" size="sm" color="secondary">
+              {t(option.description)}
+            </Text>
+          </button>
+        ))}
+      </div>
+      {forcedMode ? (
+        <Text as="p" type="supporting">
+          {t("This theme always uses dark colors.")}
+        </Text>
+      ) : (
+        <Card>
+          <RadioList
+            label={t("Color mode")}
+            value={effectiveMode}
+            onChange={(value) => {
+              if (value === "system" || value === "light" || value === "dark") {
+                setMode(value as ColorMode);
+              }
+            }}
+          >
+            {colorModeOptions.map((option) => (
+              <RadioListItem
+                key={option.value}
+                value={option.value}
+                label={t(option.label)}
+                description={t(option.description)}
+              />
+            ))}
+          </RadioList>
+        </Card>
+      )}
+      <Text as="p" type="supporting">
+        {t("The theme applies immediately and is remembered on this device.")}
+      </Text>
+    </VStack>
+  );
+}
+
 function GeneralSettingsSection() {
   const { t, language, setLanguage } = useTranslation();
 
@@ -938,40 +1062,43 @@ function GeneralSettingsSection() {
     <VStack
       as="section"
       aria-labelledby="settings-general-heading"
-      gap={3}
+      gap={5}
       data-testid="settings-general"
     >
-      <VStack gap={2}>
-        <Heading level={2} id="settings-general-heading">
-          {t("General")}
-        </Heading>
+      <VStack gap={3}>
+        <VStack gap={2}>
+          <Heading level={2} id="settings-general-heading">
+            {t("General")}
+          </Heading>
+          <Text as="p" type="supporting">
+            {t("Choose the language Pace uses for its interface.")}
+          </Text>
+        </VStack>
+        <Card>
+          <RadioList
+            label={t("Language")}
+            value={language}
+            onChange={(value) => {
+              if (value === "en" || value === "zh-CN") {
+                setLanguage(value);
+              }
+            }}
+          >
+            {languageOptions.map((option) => (
+              <RadioListItem
+                key={option.value}
+                value={option.value}
+                label={option.label}
+                description={t(option.description)}
+              />
+            ))}
+          </RadioList>
+        </Card>
         <Text as="p" type="supporting">
-          {t("Choose the language Pace uses for its interface.")}
+          {t("The language applies immediately. Untranslated screens stay in English.")}
         </Text>
       </VStack>
-      <Card>
-        <RadioList
-          label={t("Language")}
-          value={language}
-          onChange={(value) => {
-            if (value === "en" || value === "zh-CN") {
-              setLanguage(value);
-            }
-          }}
-        >
-          {languageOptions.map((option) => (
-            <RadioListItem
-              key={option.value}
-              value={option.value}
-              label={option.label}
-              description={t(option.description)}
-            />
-          ))}
-        </RadioList>
-      </Card>
-      <Text as="p" type="supporting">
-        {t("The language applies immediately. Untranslated screens stay in English.")}
-      </Text>
+      <AppearanceSettingsSection />
     </VStack>
   );
 }

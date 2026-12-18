@@ -408,7 +408,7 @@ describe("SessionDraftComposer slash commands", () => {
     expect(promptValue(input)).toBe("/skill:review-pr\u00A0参数");
   });
 
-  it("opens the catalog on '/' and submits the picked skill with a plain space", async () => {
+  it("opens the catalog on '@' and submits the picked skill with a plain space", async () => {
     const onDraftSubmit = vi.fn();
     const user = userEvent.setup();
     mockPromptCommands();
@@ -416,7 +416,7 @@ describe("SessionDraftComposer slash commands", () => {
     render(<DraftComposer draft={draft} projects={[pigProject]} onDraftSubmit={onDraftSubmit} />);
     const input = await findPromptInput();
 
-    typeAtCaret(input, "/");
+    typeAtCaret(input, "@");
     const option = await screen.findByRole("option", { name: /review-pr/ });
     await user.click(option);
 
@@ -432,16 +432,16 @@ describe("SessionDraftComposer slash commands", () => {
     );
   });
 
-  it("does not offer completion for a slash mid-sentence", async () => {
+  it("does not offer command completion for '@' mid-sentence", async () => {
     mockPromptCommands();
     const draft = saveSessionDraft(pigProjectPath, "hello ");
     render(<DraftComposer draft={draft} projects={[pigProject]} />);
     const input = await findPromptInput();
     await waitFor(() => expect(promptValue(input)).toBe("hello "));
 
-    typeAtCaret(input, "/");
+    typeAtCaret(input, "@");
 
-    expect(promptValue(input)).toBe("hello /");
+    expect(promptValue(input)).toBe("hello @");
     await waitFor(() => {
       expect(screen.queryByRole("option", { name: /review-pr/ })).not.toBeInTheDocument();
     });

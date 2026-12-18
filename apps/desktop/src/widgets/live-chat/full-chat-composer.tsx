@@ -16,10 +16,10 @@ import {
 import {
   INSERT_CATALOG_KIND,
   commandToken,
+  commandTriggerActive,
   insertCatalogs,
   leadingCommandMatch,
-  slashTrigger,
-  slashTriggerActive,
+  mergeCommandTrigger,
   usePromptCommands,
   validateCommandSubmit,
 } from "@/entities/prompt-command";
@@ -32,7 +32,6 @@ import {
   useWorkspaceFileSearch,
 } from "@/entities/workspace-file";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChatComposerTrigger } from "@astryxdesign/core/Chat";
 import type { RuntimePromptImage, WorkspaceFileMatch } from "@pace/core";
 import { ChatAdd, Computer, FolderLibrary, GitBranch } from "@/shared/ui/icons";
 import { CHAT_WORKSPACE_DISPLAY_NAME, isChatProjectId } from "@/entities/project/chat-workspace";
@@ -145,11 +144,8 @@ export function FullChatComposer({
     () => commandQuery.data?.commands ?? [],
     [commandQuery.data],
   );
-  const slashActive = slashTriggerActive(draft);
-  const trigger = useMemo(
-    () => slashTrigger(commands, { active: slashActive, queueMode }),
-    [commands, slashActive, queueMode],
-  );
+  // Commands and file references share the "@" menu — see mergeCommandTrigger.
+  const commandActive = commandTriggerActive(draft);
   // "@" file references search the Session's workspace; Chat Sessions have
   // no project files, so the trigger stays off there.
   const fileSearch = useWorkspaceFileSearch(
@@ -161,13 +157,15 @@ export function FullChatComposer({
     () => (fileSearch ? atTrigger(fileSearch) : null),
     [fileSearch],
   );
-  const inputTriggers = useMemo(
-    () =>
-      [trigger, fileTrigger].filter(
-        (entry): entry is ChatComposerTrigger => entry !== null,
-      ),
-    [trigger, fileTrigger],
-  );
+  const inputTriggers = useMemo(() => {
+    const merged = mergeCommandTrigger({
+      fileTrigger,
+      commands,
+      active: commandActive,
+      queueMode,
+    });
+    return merged ? [merged] : [];
+  }, [fileTrigger, commands, commandActive, queueMode]);
   // Palette picks come back as row ids (paths); the matches behind the last
   // search are what onPick maps back to WorkspaceFileMatch.
   const lastFileMatchesRef = useRef<readonly WorkspaceFileMatch[]>([]);

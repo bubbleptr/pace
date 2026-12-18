@@ -1,12 +1,15 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import type { ChatComposerTrigger } from "@astryxdesign/core/Chat";
 import type { PromptCommand } from "@pace/core";
 import {
+  COMMAND_TRIGGER_CHARACTER,
   commandToken,
+  commandTrigger,
+  commandTriggerActive,
   insertCatalogs,
   leadingCommandMatch,
-  slashTrigger,
-  slashTriggerActive,
+  mergeCommandTrigger,
   validateCommandSubmit,
 } from "./prompt-command-tokens";
 
@@ -100,33 +103,35 @@ describe("leadingCommandMatch", () => {
   });
 });
 
-describe("slashTriggerActive", () => {
+describe("commandTriggerActive", () => {
   it.each([
     ["", true],
-    ["/", true],
-    ["/re", true],
-    ["/review-pr", true],
+    ["@", true],
+    ["@re", true],
+    ["@review-pr", true],
     ["hello", false],
-    ["hello /", false],
-    ["/x ", false],
-    [`/x${NBSP}`, false],
-    ["/x y", false],
+    ["hello @", false],
+    ["@x ", false],
+    [`@x${NBSP}`, false],
+    ["@x y", false],
+    ["/", false],
     ["\n", false],
-  ])("slashTriggerActive(%j) → %s", (value, expected) => {
-    expect(slashTriggerActive(value)).toBe(expected);
+  ])("commandTriggerActive(%j) → %s", (value, expected) => {
+    expect(commandTriggerActive(value)).toBe(expected);
   });
 });
 
-describe("slashTrigger", () => {
+describe("commandTrigger", () => {
   const commands = [skill("review-pr"), prompt("fix"), extension("deploy")];
 
   it("returns null when inactive", () => {
-    expect(slashTrigger(commands, { active: false, queueMode: false })).toBeNull();
+    expect(commandTrigger(commands, { active: false, queueMode: false })).toBeNull();
   });
 
-  it("builds a '/' trigger whose selection emits a command token", () => {
-    const trigger = slashTrigger(commands, { active: true, queueMode: false });
-    expect(trigger?.character).toBe("/");
+  it("builds an '@' trigger whose selection emits a command token", () => {
+    const trigger = commandTrigger(commands, { active: true, queueMode: false });
+    expect(trigger?.character).toBe("@");
+    expect(COMMAND_TRIGGER_CHARACTER).toBe("@");
 
     const items = trigger?.searchSource.search("review") as
       | { id: string; auxiliaryData?: { command?: PromptCommand } }[]
@@ -141,12 +146,93 @@ describe("slashTrigger", () => {
   });
 
   it("filters extension commands in queue mode", () => {
-    const trigger = slashTrigger(commands, { active: true, queueMode: true });
+    const trigger = commandTrigger(commands, { active: true, queueMode: true });
     const items = trigger?.searchSource.search("") as { id: string }[];
     expect(items?.map((item) => item.id)).toEqual(
       expect.arrayContaining(["skill/review-pr", "prompt/fix"]),
     );
     expect(items?.some((item) => item.id === "extension/deploy")).toBe(false);
+  });
+});
+
+describe("mergeCommandTrigger", () => {
+  const commands = [skill("review-pr"), prompt("fix"), extension("deploy")];
+  // Mirrors atTrigger's shape without the async workspace search.
+  const fileTrigger: ChatComposerTrigger = {
+    character: "@",
+    searchSource: {
+      bootstrap: () => [],
+      search: () => [
+        {
+          id: "src/main.ts",
+          label: "main.ts",
+          auxiliaryData: { match: { path: "src/main.ts", kind: "file" } },
+        },
+      ],
+    },
+    renderItem: (item) => item.label,
+    onSelect: (item) => `@${item.id}`,
+    emptySearchResultsText: "No matching files",
+  };
+
+  it("folds commands into the one @ menu and keeps both selection paths", async () => {
+    const merged = mergeCommandTrigger({
+      fileTrigger,
+      commands,
+      active: true,
+      queueMode: false,
+    });
+    expect(merged?.character).toBe("@");
+
+    const items = await merged!.searchSource.search("");
+    expect(items.map((item) => item.id)).toEqual([
+      "skill/review-pr",
+      "prompt/fix",
+      "extension/deploy",
+      "src/main.ts",
+    ]);
+    expect(merged!.onSelect(items[0] as never)).toMatchObject({
+      value: "/skill:review-pr",
+      variant: "purple",
+    });
+    expect(merged!.onSelect(items[3] as never)).toBe("@src/main.ts");
+  });
+
+  it("drops command rows when inactive and extensions in queue mode", async () => {
+    const inactive = mergeCommandTrigger({
+      fileTrigger,
+      commands,
+      active: false,
+      queueMode: false,
+    });
+    expect((await inactive!.searchSource.search("")).map((item) => item.id)).toEqual([
+      "src/main.ts",
+    ]);
+
+    const queued = mergeCommandTrigger({
+      fileTrigger,
+      commands,
+      active: true,
+      queueMode: true,
+    });
+    expect((await queued!.searchSource.search("")).map((item) => item.id)).toEqual([
+      "skill/review-pr",
+      "prompt/fix",
+      "src/main.ts",
+    ]);
+  });
+
+  it("falls back to a standalone @ command trigger when there is no file search", () => {
+    const standalone = mergeCommandTrigger({
+      fileTrigger: null,
+      commands,
+      active: true,
+      queueMode: false,
+    });
+    expect(standalone?.character).toBe("@");
+    expect(
+      mergeCommandTrigger({ fileTrigger: null, commands, active: false, queueMode: false }),
+    ).toBeNull();
   });
 });
 

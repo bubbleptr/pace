@@ -12,9 +12,16 @@
  */
 
 import { useCallback, useSyncExternalStore } from "react";
-import { zhCN } from "@/shared/i18n-zh";
+import { settingsZhCN } from "@/shared/i18n-zh";
+import { uiZhCN } from "@/shared/i18n-ui-zh";
 
 export type Language = "en" | "zh-CN";
+
+/**
+ * The full Chinese catalog, shared by `translate()` and the DOM translation
+ * bridge. Settings strings live in i18n-zh.ts; everything else in i18n-ui-zh.ts.
+ */
+export const zhCN: Record<string, string> = { ...settingsZhCN, ...uiZhCN };
 
 export const languageStorageKey = "pigui.language.v1";
 

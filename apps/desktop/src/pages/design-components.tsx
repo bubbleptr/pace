@@ -77,7 +77,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import * as Icons from "@/shared/ui/icons";
 import type { PromptCommand, RuntimeModelControls } from "@pace/core";
-import { insertCatalogs, leadingCommandMatch, slashTrigger } from "@/entities/prompt-command";
+import { insertCatalogs, leadingCommandMatch, mergeCommandTrigger } from "@/entities/prompt-command";
 import { atTrigger } from "@/entities/workspace-file";
 
 /**
@@ -1748,30 +1748,34 @@ function PromptInputFooterSlotDemo({
 function PromptInputSuggestionsDemo({ width }: { width: "100%" | "60%" }) {
   const [value, setValue] = useState("");
   const [triggers] = useState(() => [
-    slashTrigger([
-      {
-        kind: "skill",
-        name: "review-project-architecture-and-module-boundaries-before-changing-shared-components",
-        invocation: "skill:review-project-architecture-and-module-boundaries-before-changing-shared-components",
-        description: "Review the architecture, module boundaries, public interfaces, and test coverage before changing shared components. Compare the implementation with the original request and document concrete regressions, missing behavior, and opportunities to simplify the design.",
-      },
-      { kind: "prompt", name: "review", invocation: "review", description: "Review the current changes." },
-    ], { active: true, queueMode: false })!,
-    atTrigger(async (query) => [
-      "src/features/session-draft/components/nested/directory/with/a/long/path/composer.tsx",
-      "src/components/very-long-component-name-for-checking-autocomplete-label-truncation-and-icon-sizing.tsx",
-    ].filter((path) => path.includes(query)).map((path) => ({ path, kind: "file" as const }))),
+    mergeCommandTrigger({
+      fileTrigger: atTrigger(async (query) => [
+        "src/features/session-draft/components/nested/directory/with/a/long/path/composer.tsx",
+        "src/components/very-long-component-name-for-checking-autocomplete-label-truncation-and-icon-sizing.tsx",
+      ].filter((path) => path.includes(query)).map((path) => ({ path, kind: "file" as const }))),
+      commands: [
+        {
+          kind: "skill",
+          name: "review-project-architecture-and-module-boundaries-before-changing-shared-components",
+          invocation: "skill:review-project-architecture-and-module-boundaries-before-changing-shared-components",
+          description: "Review the architecture, module boundaries, public interfaces, and test coverage before changing shared components. Compare the implementation with the original request and document concrete regressions, missing behavior, and opportunities to simplify the design.",
+        },
+        { kind: "prompt", name: "review", invocation: "review", description: "Review the current changes." },
+      ],
+      active: true,
+      queueMode: false,
+    })!,
   ]);
 
   return (
     <Variant caption={`long suggestions (${width})`}>
       <VStack gap={2} style={{ width }}>
-        <Text type="supporting">Type / or @ to check long names, descriptions, and paths.</Text>
+        <Text type="supporting">Type @ to check long names, descriptions, and paths.</Text>
         <ChatPromptInput
           value={value}
           onValueChange={setValue}
           triggers={triggers}
-          placeholder="Type / or @"
+          placeholder="Type @"
           onSubmit={() => setValue("")}
         />
       </VStack>
