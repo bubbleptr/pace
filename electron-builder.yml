@@ -36,9 +36,11 @@ artifactName: ${productName}-${version}-${arch}.${ext}
 
 # Generates latest-mac.yml / app-update.yml for electron-updater.
 # CI and local scripts still pass --publish never; uploads stay in publish-release.sh.
+# The updater feed points at the fork, so in-app update checks look for releases
+# on tiantangliwai/pace instead of the upstream repository.
 publish:
   provider: github
-  owner: BubblePtr
+  owner: tiantangliwai
   repo: pace
 
 mac:
