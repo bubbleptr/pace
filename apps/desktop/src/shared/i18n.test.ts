@@ -45,7 +45,9 @@ describe("translate", () => {
   });
 
   it("falls back to English for strings that are not translated yet", () => {
-    expect(translate("Trajectory", undefined, "zh-CN")).toBe("Trajectory");
+    expect(translate("Some future untranslated label", undefined, "zh-CN")).toBe(
+      "Some future untranslated label",
+    );
   });
 
   it("keeps placeholders that have no matching parameter", () => {

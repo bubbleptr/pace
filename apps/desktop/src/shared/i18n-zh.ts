@@ -5,7 +5,7 @@
  * so a missing entry degrades to English instead of leaking a key. Values may
  * contain `{name}` placeholders that `translate()` fills from the params.
  */
-export const zhCN: Record<string, string> = {
+export const settingsZhCN: Record<string, string> = {
   // Settings shell
   Settings: "设置",
   "Settings sections": "设置分区",

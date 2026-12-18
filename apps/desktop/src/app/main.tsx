@@ -27,6 +27,7 @@ import { invoke, isElectronRuntime, onNavigateRequest } from "@/shared/runtime";
 import { InternationalizationProvider } from "@astryxdesign/core";
 import { astryxZhCNOverrides } from "@/shared/i18n-astryx-zh";
 import { applyDocumentLanguage, useLanguage, useTranslation } from "@/shared/i18n";
+import { useDomTranslation } from "@/shared/dom-translation";
 import { Theme } from "@astryxdesign/core";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 // Astryx CSS is @imported inside styles.css (after tailwindcss) so its
@@ -121,6 +122,8 @@ function LocalizedApp() {
   useEffect(() => {
     applyDocumentLanguage(language);
   }, [language]);
+  // Translate the literal English labels rendered outside of Settings.
+  useDomTranslation();
 
   return (
     <InternationalizationProvider
