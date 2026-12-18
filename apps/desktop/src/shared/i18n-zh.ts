@@ -18,6 +18,32 @@ export const settingsZhCN: Record<string, string> = {
   "About & Updates": "关于与更新",
   About: "关于",
 
+  // Appearance / theme section
+  Appearance: "外观",
+  "Choose the colors Pace uses for its interface.": "选择 Pace 界面使用的配色。",
+  Theme: "主题",
+  "Color mode": "明暗模式",
+  "Follow system": "跟随系统",
+  "Follow the operating system.": "跟随操作系统的外观设置。",
+  "Light mode": "浅色",
+  "Always use light surfaces.": "始终使用浅色界面。",
+  "Dark mode": "深色",
+  "Always use dark surfaces.": "始终使用深色界面。",
+  "This theme always uses dark colors.": "该主题固定使用深色配色。",
+  "The theme applies immediately and is remembered on this device.":
+    "主题切换立即生效，并会记住在本机的选择。",
+  "Pace's original restrained grayscale look.": "Pace 原有的克制灰阶配色。",
+  "Atom's classic blue-gray palette with soft syntax colors.":
+    "Atom 经典蓝灰底色与柔和的语法高亮。",
+  "A cooler, higher-contrast take on One Dark from VS Code.":
+    "VS Code 版 One Dark，色调更冷、对比更强。",
+  "Vivid purple, pink and cyan on a deep violet-gray base.":
+    "深紫灰底上的明亮紫、粉、青配色。",
+  "Muted arctic blues with a calm, low-contrast accent.":
+    "柔和的极地蓝与低对比强调色。",
+  "GitHub's near-black surfaces and bright blue links.":
+    "GitHub 近黑底色与明亮蓝色链接。",
+
   // Language section
   Language: "界面语言",
   "Choose the language Pace uses for its interface.": "选择 Pace 界面使用的语言。",

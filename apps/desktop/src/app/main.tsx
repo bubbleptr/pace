@@ -29,7 +29,7 @@ import { astryxZhCNOverrides } from "@/shared/i18n-astryx-zh";
 import { applyDocumentLanguage, useLanguage, useTranslation } from "@/shared/i18n";
 import { useDomTranslation } from "@/shared/dom-translation";
 import { Theme } from "@astryxdesign/core";
-import { neutralTheme } from "@astryxdesign/theme-neutral/built";
+import { useAppearance } from "@/shared/theme";
 // Astryx CSS is @imported inside styles.css (after tailwindcss) so its
 // cascade layers outrank Tailwind preflight.
 import "./styles.css";
@@ -312,9 +312,12 @@ onNavigateRequest(({ to, search }) => {
   } as never);
 });
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <Theme theme={neutralTheme}>
+/** Keeps the Astryx theme provider in sync with the stored appearance. */
+function AppearanceRoot() {
+  const { definition, effectiveMode } = useAppearance();
+
+  return (
+    <Theme theme={definition} mode={effectiveMode}>
       <QueryClientProvider client={queryClient}>
         <SessionProjectionsProvider>
           <SessionNotifications
@@ -335,5 +338,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         </SessionProjectionsProvider>
       </QueryClientProvider>
     </Theme>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <AppearanceRoot />
   </React.StrictMode>,
 );
