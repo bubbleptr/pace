@@ -38,6 +38,16 @@ The dev-only picker (`Cmd/Ctrl+Shift+X`) maps clicked elements to CONTEXT.md reg
 - **Worktrees never check out `main`.** Git refuses to check out one branch in two worktrees, so a worktree holding `main` locks the primary checkout onto a detached HEAD. Every worktree gets its own `feat/` / `fix/` / `chore/` branch; when it needs current trunk code, `git fetch` and branch from `origin/main`.
 - **Worktree cleanup does no checkout.** After the PR merges, run `git worktree remove <path>` then `git branch -d <branch>`; switching to `main` and pulling belongs to the primary checkout only.
 
+## 打包与推送边界（本地 fork 约定）
+
+本仓库是 `tiantangliwai/pace`（上游 `BubblePtr/pace`）的本地 Windows fork。**默认只改代码 + 本地验证 + 本地提交，不打包、不推送。**
+
+- **不主动打包。** `bun run dist:win`、`bun run package:win`、`scripts/package-windows.mjs`、`electron-builder` 一律不主动运行。打包很慢（需要非沙箱执行 + npmmirror 镜像下载 Electron/NSIS），一次小改就重打纯属浪费。**只有用户当轮明确说「打包 / 重新打包 / 生成安装包 / 我要装新版」时才执行**，一次改动完成后先汇报结果并等待确认，不要顺手重打。
+- **不主动推送。** 不 `git push`、不推分支、不推 tag、不建 Release。**只有用户当轮明确说「推送 / push / 推到远端 / 同步到 GitHub / 发版并推送」时才推。** 回复里必须区分「本地已提交」与「已推送远端」，有未推送提交只提醒、不代推。
+- **推送目标只有 fork。** 只允许推 `tiantangliwai/pace`；**严禁推 `origin`（上游 `BubblePtr/pace`）**，包括 tag 和 Release。
+- **默认验证档位。** 改完代码跑 `bun run typecheck`、`bun run lint` 和受影响的测试即可；全量测试与打包只在用户明确要求推送 / 发版前才跑。
+- **改了打包或更新相关的配置**（`electron-builder.yml`、`scripts/package-windows.mjs`、更新源 `publish.owner` 等）时，只说明「需要重新打包才会生效」，由用户决定何时打。
+
 ## Runtime gotchas
 
 - **`bun run dev` writes to `~/.pace-dev`, not `~/.pace`.** The unpackaged app defaults its data directory to a sibling so a dev instance never mixes with the installed app's sessions; `PACE_DATA_DIR` overrides it (`PIGUI_DATA_DIR` is a one-minor-version alias). Details: `docs/dogfooding.md`.
