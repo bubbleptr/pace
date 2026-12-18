@@ -39,7 +39,7 @@ describe("Changelog timeline", () => {
     expect(within(entries[0]).getByRole("heading", { name: `v${version}` })).toBeVisible();
     expect(within(entries[0]).getByText("Latest")).toBeVisible();
     expect(within(entries[0]).getAllByRole("listitem").length).toBeGreaterThan(0);
-    expect(within(entries[0]).getByRole("link", { name: /View release on GitHub/ })).toHaveAttribute("href", `https://github.com/BubblePtr/pace/releases/tag/v${version}`);
+    expect(within(entries[0]).getByRole("link", { name: /View release on GitHub/ })).toHaveAttribute("href", `https://github.com/tiantangliwai/pace/releases/tag/v${version}`);
     for (const previousVersion of ["0.0.3", "0.0.2", "0.0.1"]) {
       expect(screen.getByRole("heading", { name: `v${previousVersion}` })).toBeVisible();
     }
