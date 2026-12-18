@@ -31,6 +31,12 @@ export type CustomProviderModel = {
   contextWindow?: number;
   maxTokens?: number;
   reasoning?: boolean;
+  /**
+   * Declare `input: ["text", "image"]` in models.json. Without it Pi defaults
+   * the model to text-only and downgrades attached images to a text
+   * placeholder before the request reaches the provider.
+   */
+  supportsImages?: boolean;
 };
 
 /** Full editable configuration for one custom provider. */

@@ -48,7 +48,11 @@ function emptyForm(): FormState {
   };
 }
 
-function formFrom(item: CustomProviderListItem): FormState {
+/** Marks the optional 4th column that declares image input for a model. */
+const IMAGE_INPUT_MARKER = "image";
+const IMAGE_INPUT_MARKERS = new Set([IMAGE_INPUT_MARKER, "vision"]);
+
+export function formFrom(item: CustomProviderListItem): FormState {
   return {
     id: item.id,
     name: item.name,
@@ -57,26 +61,36 @@ function formFrom(item: CustomProviderListItem): FormState {
     apiKey: "",
     modelsText: item.models
       .map((model) =>
-        [model.id, model.name, model.contextWindow]
-          .filter((value) => value !== undefined && value !== "")
-          .join("|"),
+        [
+          model.id,
+          model.name ?? "",
+          model.contextWindow ?? "",
+          model.supportsImages ? IMAGE_INPUT_MARKER : "",
+        ]
+          .join("|")
+          .replace(/\|+$/, ""),
       )
       .join("\n"),
   };
 }
 
-/** Parse "id|name|contextWindow" lines into model definitions. */
-function parseModels(text: string): CustomProviderModel[] {
+/** Parse "id|name|contextWindow|image" lines into model definitions. */
+export function parseModels(text: string): CustomProviderModel[] {
   return text
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [id, name, contextWindow] = line.split("|").map((part) => part?.trim());
+      const [id, name, contextWindow, modality] = line
+        .split("|")
+        .map((part) => part?.trim());
       const model: CustomProviderModel = { id: id ?? "" };
       if (name) model.name = name;
       const window = Number(contextWindow);
       if (Number.isFinite(window) && window > 0) model.contextWindow = window;
+      if (modality && IMAGE_INPUT_MARKERS.has(modality.toLowerCase())) {
+        model.supportsImages = true;
+      }
       return model;
     });
 }
@@ -172,14 +186,19 @@ function ProviderForm({
           width="100%"
         />
         <Text as="p" type="supporting">
-          {t("One model per line:")} <code>id | display name | context window</code>.
+          {t("One model per line:")} <code>id | display name | context window | image</code>.{" "}
+          {t("Add {marker} as the fourth column for models that accept images.", {
+            marker: IMAGE_INPUT_MARKER,
+          })}
         </Text>
         <textarea
           aria-label={t("Models")}
           value={form.modelsText}
           onChange={(event) => update({ modelsText: event.target.value })}
           rows={3}
-          placeholder={"gpt-4o | GPT-4o | 128000\nclaude-sonnet-4 | Sonnet | 200000"}
+          placeholder={
+            "gpt-4o | GPT-4o | 128000 | image\nclaude-sonnet-4 | Sonnet | 200000 | image"
+          }
           style={{ width: "100%", fontFamily: "monospace" }}
         />
         {error ? (
@@ -239,6 +258,11 @@ function CustomProviderCard({
             {t("Key: {hint} · {count} model(s)", {
               hint: provider.keyHint ?? t("not set"),
               count: provider.models.length,
+            })}
+          </Text>
+          <Text as="p" type="supporting">
+            {t("{count} model(s) accept images", {
+              count: provider.models.filter((model) => model.supportsImages).length,
             })}
           </Text>
         </VStack>

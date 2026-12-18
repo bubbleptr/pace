@@ -64,6 +64,11 @@ function toModels(value: unknown): CustomProviderModel[] {
     if (typeof entry.contextWindow === "number") model.contextWindow = entry.contextWindow;
     if (typeof entry.maxTokens === "number") model.maxTokens = entry.maxTokens;
     if (typeof entry.reasoning === "boolean") model.reasoning = entry.reasoning;
+    // Pi reads `input` from each model entry; `["text"]` (its default) makes
+    // it strip ImageContent from the request. Only report vision models here.
+    if (Array.isArray(entry.input) && entry.input.includes("image")) {
+      model.supportsImages = true;
+    }
     return [model];
   });
 }
@@ -223,6 +228,10 @@ export function createCustomProvidersService(
             modelEntry.maxTokens = model.maxTokens;
           }
           if (typeof model.reasoning === "boolean") modelEntry.reasoning = model.reasoning;
+          // Pi's models.json schema defaults `input` to ["text"], which makes
+          // Pi replace every attached image with a text placeholder before
+          // calling the provider. Opt vision models in explicitly.
+          if (model.supportsImages) modelEntry.input = ["text", "image"];
           return modelEntry;
         }),
       };
