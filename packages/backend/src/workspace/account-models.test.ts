@@ -80,7 +80,9 @@ describe("createPaceModelRuntime", () => {
 
     const runtime = await createPaceModelRuntime({ agentDir, dataDir });
 
-    expect(codexIds(runtime)).toContain("gpt-5.3-codex-spark");
+    // No account list yet: the full Pi catalog stays available. Assert the
+    // shape, not an SDK-version-specific model id.
+    expect(codexIds(runtime).length).toBeGreaterThan(1);
   });
 
   it("limits the subscription to models the account lists", async () => {
@@ -117,7 +119,9 @@ describe("createPaceModelRuntime", () => {
 
     const runtime = await createPaceModelRuntime({ agentDir, dataDir });
 
-    expect(codexIds(runtime)).toContain("gpt-5.3-codex-spark");
+    // An unreadable cache must fall back to the full Pi catalog rather than
+    // hiding every model. Assert the shape, not an SDK-version-specific id.
+    expect(codexIds(runtime).length).toBeGreaterThan(1);
   });
 
   it("ignores a cached list that belongs to another account", async () => {
@@ -129,7 +133,8 @@ describe("createPaceModelRuntime", () => {
 
     const runtime = await createPaceModelRuntime({ agentDir, dataDir });
 
-    expect(codexIds(runtime)).toContain("gpt-5.3-codex-spark");
+    // A cache for a different account must fall back to the full catalog.
+    expect(codexIds(runtime).length).toBeGreaterThan(1);
   });
 
   it("fetches the account list on a network refresh and persists it for later runtimes", async () => {
