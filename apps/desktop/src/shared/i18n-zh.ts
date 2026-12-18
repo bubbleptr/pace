@@ -110,8 +110,9 @@ export const settingsZhCN: Record<string, string> = {
   "API key (leave blank to keep current)": "API 密钥（留空则保持当前密钥）",
   "API key": "API 密钥",
   "One model per line:": "每行一个模型：",
-  "Add {marker} as the fourth column for models that accept images.":
-    "在第四列填 {marker}，表示模型支持图片输入。",
+  "Image input (input)": "图片输入（input）",
+  "Select every model that can read attached images. Selected models get input: [text, image] in models.json.":
+    "勾选所有支持读取图片的模型，勾选后会在 models.json 中写入 input: [text, image]。",
   "{count} model(s) accept images": "{count} 个模型支持图片输入",
   "Save changes": "保存修改",
   Cancel: "取消",

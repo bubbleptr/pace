@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
@@ -35,6 +36,8 @@ type FormState = {
   apiFormat: CustomProviderApiFormat;
   apiKey: string;
   modelsText: string;
+  /** Model ids whose models.json `input` should include "image". */
+  imageModels: string[];
 };
 
 function emptyForm(): FormState {
@@ -45,12 +48,12 @@ function emptyForm(): FormState {
     apiFormat: "openai-completions",
     apiKey: "",
     modelsText: "",
+    imageModels: [],
   };
 }
 
-/** Marks the optional 4th column that declares image input for a model. */
-const IMAGE_INPUT_MARKER = "image";
-const IMAGE_INPUT_MARKERS = new Set([IMAGE_INPUT_MARKER, "vision"]);
+/** Legacy text marker, still read so old drafts keep their declaration. */
+const IMAGE_INPUT_MARKERS = new Set(["image", "vision"]);
 
 export function formFrom(item: CustomProviderListItem): FormState {
   return {
@@ -61,21 +64,23 @@ export function formFrom(item: CustomProviderListItem): FormState {
     apiKey: "",
     modelsText: item.models
       .map((model) =>
-        [
-          model.id,
-          model.name ?? "",
-          model.contextWindow ?? "",
-          model.supportsImages ? IMAGE_INPUT_MARKER : "",
-        ]
+        [model.id, model.name ?? "", model.contextWindow ?? ""]
           .join("|")
           .replace(/\|+$/, ""),
       )
       .join("\n"),
+    imageModels: item.models
+      .filter((model) => model.supportsImages)
+      .map((model) => model.id),
   };
 }
 
-/** Parse "id|name|contextWindow|image" lines into model definitions. */
-export function parseModels(text: string): CustomProviderModel[] {
+/** Parse "id|name|contextWindow" lines, then apply the image-input multi-select. */
+export function parseModels(
+  text: string,
+  imageModels: readonly string[] = [],
+): CustomProviderModel[] {
+  const selected = new Set(imageModels);
   return text
     .split("\n")
     .map((line) => line.trim())
@@ -88,7 +93,12 @@ export function parseModels(text: string): CustomProviderModel[] {
       if (name) model.name = name;
       const window = Number(contextWindow);
       if (Number.isFinite(window) && window > 0) model.contextWindow = window;
-      if (modality && IMAGE_INPUT_MARKERS.has(modality.toLowerCase())) {
+      // The checkbox list is the source of truth; a 4th-column marker left
+      // over in an old draft still counts so editing never silently drops it.
+      if (
+        selected.has(model.id) ||
+        (modality && IMAGE_INPUT_MARKERS.has(modality.toLowerCase()))
+      ) {
         model.supportsImages = true;
       }
       return model;
@@ -109,6 +119,9 @@ function ProviderForm({
   const [form, setForm] = useState<FormState>(initial);
   const [error, setError] = useState<string | null>(null);
   const isEdit = Boolean(initial.id && initial.name);
+  // The image-input multi-select mirrors the model lines above it.
+  const modelIds = [...new Set(parseModels(form.modelsText).map((model) => model.id))];
+  const selectedImageModels = form.imageModels.filter((id) => modelIds.includes(id));
 
   const saveMutation = useMutation({
     mutationFn: () => {
@@ -118,7 +131,7 @@ function ProviderForm({
         baseUrl: form.baseUrl.trim(),
         apiFormat: form.apiFormat,
         apiKey: form.apiKey,
-        models: parseModels(form.modelsText),
+        models: parseModels(form.modelsText, form.imageModels),
         ...(isEdit ? { previousId: initial.id } : {}),
       };
       return invoke<CustomProviderReport>("upsert_custom_provider", { input });
@@ -186,21 +199,31 @@ function ProviderForm({
           width="100%"
         />
         <Text as="p" type="supporting">
-          {t("One model per line:")} <code>id | display name | context window | image</code>.{" "}
-          {t("Add {marker} as the fourth column for models that accept images.", {
-            marker: IMAGE_INPUT_MARKER,
-          })}
+          {t("One model per line:")} <code>id | display name | context window</code>.
         </Text>
         <textarea
           aria-label={t("Models")}
           value={form.modelsText}
           onChange={(event) => update({ modelsText: event.target.value })}
           rows={3}
-          placeholder={
-            "gpt-4o | GPT-4o | 128000 | image\nclaude-sonnet-4 | Sonnet | 200000 | image"
-          }
+          placeholder={"gpt-4o | GPT-4o | 128000\nclaude-sonnet-4 | Sonnet | 200000"}
           style={{ width: "100%", fontFamily: "monospace" }}
         />
+        {modelIds.length > 0 ? (
+          <CheckboxList
+            label={t("Image input (input)")}
+            description={t(
+              "Select every model that can read attached images. Selected models get input: [text, image] in models.json.",
+            )}
+            value={selectedImageModels}
+            onChange={(values) => update({ imageModels: values })}
+            data-testid="custom-provider-image-input"
+          >
+            {modelIds.map((id) => (
+              <CheckboxListItem key={id} value={id} label={id} />
+            ))}
+          </CheckboxList>
+        ) : null}
         {error ? (
           <Text as="p" type="supporting" role="alert" style={{ color: "var(--danger)" }}>
             {error}
