@@ -5,6 +5,7 @@ import type {
   ChatComposerTriggerItem,
 } from "@astryxdesign/core/Chat";
 import type { BadgeVariant } from "@astryxdesign/core/Badge";
+import type { SearchSource, SearchableItem } from "@astryxdesign/core/Typeahead";
 import { createStaticSource } from "@astryxdesign/core/Typeahead";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
@@ -96,23 +97,78 @@ export function leadingCommandMatch(
 }
 
 /**
- * Gate for handing the "/" trigger to the input. Astryx reads the trigger
- * list captured by the *previous* render's input event, so this predicate
- * runs on the last committed value: the trigger exists only while the whole
- * input is a bare "/query". Once a command token sits at the front its
- * serialized NBSP fails the pattern, and a "/" mid-sentence ("hello /")
- * never sees the trigger either.
+ * Gate for handing the command trigger to the input. Astryx reads the trigger
+ * list captured by the *previous* render's input event, so this predicate runs
+ * on the last committed value: the command entries exist while the whole input
+ * is empty or a bare "@query". Commands are leading constructs (see
+ * leadingCommandMatch), so a "@" mid-sentence only offers file references.
  */
-export function slashTriggerActive(previousValue: string) {
-  return previousValue === "" || /^\/\S*$/.test(previousValue);
+export function commandTriggerActive(previousValue: string) {
+  return previousValue === "" || /^@\S*$/.test(previousValue);
+}
+
+/** The character both file references and commands complete behind. */
+export const COMMAND_TRIGGER_CHARACTER = "@";
+
+type CommandItemData = { command: PromptCommand; description?: string };
+
+/** Static searchable rows for the Pi prompt-command catalog. */
+export function commandSearchItems(
+  commands: readonly PromptCommand[],
+  { queueMode }: { queueMode: boolean },
+): SearchableItem[] {
+  // In queue mode extension commands are hidden (Pi refuses to queue them);
+  // a pre-existing extension token is still blocked at submit instead.
+  const listed = queueMode
+    ? commands.filter((command) => command.kind !== "extension")
+    : [...commands];
+
+  return listed.map((command) => ({
+    id: `${command.kind}/${command.name}`,
+    // The label is the serialized invocation — skills really do run as
+    // "/skill:<name>", so showing "review-pr" would lie about the command
+    // line the user is building, even though "@" opens the menu.
+    label: `/${command.invocation}`,
+    auxiliaryData: { command, description: command.description } satisfies CommandItemData,
+  }));
+}
+
+function commandKeywords(item: SearchableItem): string[] {
+  const data = item.auxiliaryData as CommandItemData | undefined;
+  return data
+    ? [data.command.name, data.command.invocation, data.description ?? ""]
+    : [];
+}
+
+export function commandTriggerRenderItem(item: ChatComposerTriggerItem) {
+  const data = item.auxiliaryData as CommandItemData | undefined;
+  const Icon = data ? KIND_ICON[data.command.kind] : Command;
+  return (
+    <VStack gap={0.5} style={{ minWidth: 0, width: "100%" }}>
+      <HStack align="center" gap={1.5}>
+        {createElement(Icon, { size: 16, "aria-hidden": true, style: { flexShrink: 0 } })}
+        <Text maxLines={1}>{item.label}</Text>
+      </HStack>
+      {data?.description ? (
+        <Text color="secondary" maxLines={2} size="sm" type="body">
+          {data.description}
+        </Text>
+      ) : null}
+    </VStack>
+  );
+}
+
+export function commandTriggerSelect(item: ChatComposerTriggerItem) {
+  const data = item.auxiliaryData as CommandItemData | undefined;
+  return data ? commandToken(data.command) : `/${item.label}`;
 }
 
 /**
- * The "/" autocomplete for the composer, backed by the Pi prompt-command
- * catalog. In queue mode extension commands are hidden (Pi refuses to queue
- * them); a pre-existing extension token is still blocked at submit instead.
+ * The "@" autocomplete for the composer, backed by the Pi prompt-command
+ * catalog. Used standalone where no workspace file search exists; normally
+ * `mergeCommandTrigger` folds these rows into the file "@" menu instead.
  */
-export function slashTrigger(
+export function commandTrigger(
   commands: readonly PromptCommand[],
   { active, queueMode }: { active: boolean; queueMode: boolean },
 ): ChatComposerTrigger | null {
@@ -120,53 +176,80 @@ export function slashTrigger(
     return null;
   }
 
-  const listed = queueMode
-    ? commands.filter((command) => command.kind !== "extension")
-    : [...commands];
+  return {
+    character: COMMAND_TRIGGER_CHARACTER,
+    searchSource: createStaticSource(commandSearchItems(commands, { queueMode }), {
+      keywords: commandKeywords,
+    }),
+    emptySearchResultsText: "No matching commands",
+    renderItem: commandTriggerRenderItem,
+    onSelect: commandTriggerSelect,
+  };
+}
+
+/**
+ * Astryx's trigger menu only activates the first trigger with a matching
+ * character, so commands cannot own a second "@" trigger alongside file
+ * references. Fold the static command rows into the file trigger's async
+ * source instead: one "@" menu lists commands first, then workspace files.
+ */
+export function mergeCommandTrigger({
+  fileTrigger,
+  commands,
+  active,
+  queueMode,
+}: {
+  fileTrigger: ChatComposerTrigger | null;
+  commands: readonly PromptCommand[];
+  active: boolean;
+  queueMode: boolean;
+}): ChatComposerTrigger | null {
+  if (!fileTrigger) {
+    return commandTrigger(commands, { active, queueMode });
+  }
+
+  const fileSource = fileTrigger.searchSource;
+  const commandSource = active
+    ? createStaticSource(commandSearchItems(commands, { queueMode }), {
+        keywords: commandKeywords,
+      })
+    : null;
+
+  const staticRows = (query: string): SearchableItem[] => {
+    const result = commandSource?.search(query) ?? [];
+    // createStaticSource is synchronous; keep the guard for the type's union.
+    return Array.isArray(result) ? result : [];
+  };
+  const prepend = (
+    base: SearchableItem[] | Promise<SearchableItem[]>,
+    extra: SearchableItem[],
+  ): SearchableItem[] | Promise<SearchableItem[]> =>
+    Array.isArray(base)
+      ? [...extra, ...base]
+      : Promise.resolve(base).then((items) => [...extra, ...items]);
+
+  const searchSource: SearchSource = {
+    cancel: () => fileSource.cancel?.(),
+    bootstrap: () => prepend(fileSource.bootstrap(), staticRows("")),
+    search: (query) => prepend(fileSource.search(query), staticRows(query)),
+  };
 
   return {
-    character: "/",
-    searchSource: createStaticSource(
-      listed.map((command) => ({
-        id: `${command.kind}/${command.name}`,
-        // The label is the serialized invocation — skills really do run as
-        // "/skill:<name>", so showing "/review-pr" would lie about the
-        // command line the user is building.
-        label: `/${command.invocation}`,
-        auxiliaryData: { command, description: command.description },
-      })),
-      {
-        keywords: (item) => [
-          item.auxiliaryData.command.name,
-          item.auxiliaryData.command.invocation,
-          item.auxiliaryData.description ?? "",
-        ],
-      },
-    ),
-    emptySearchResultsText: "No matching commands",
+    ...fileTrigger,
+    character: COMMAND_TRIGGER_CHARACTER,
+    searchSource,
     renderItem: (item: ChatComposerTriggerItem) => {
-      const data = item.auxiliaryData as
-        | { command: PromptCommand; description?: string }
-        | undefined;
-      const Icon = data ? KIND_ICON[data.command.kind] : Command;
-      return (
-        <VStack gap={0.5} style={{ minWidth: 0, width: "100%" }}>
-          <HStack align="center" gap={1.5}>
-            {createElement(Icon, { size: 16, "aria-hidden": true, style: { flexShrink: 0 } })}
-            <Text maxLines={1}>{item.label}</Text>
-          </HStack>
-          {data?.description ? (
-            <Text color="secondary" maxLines={2} size="sm" type="body">
-              {data.description}
-            </Text>
-          ) : null}
-        </VStack>
-      );
+      const data = item.auxiliaryData as Partial<CommandItemData> | undefined;
+      if (data?.command) return commandTriggerRenderItem(item);
+      return fileTrigger.renderItem ? fileTrigger.renderItem(item) : item.label;
     },
     onSelect: (item) => {
-      const data = item.auxiliaryData as { command: PromptCommand } | undefined;
-      return data ? commandToken(data.command) : `/${item.label}`;
+      const data = item.auxiliaryData as Partial<CommandItemData> | undefined;
+      return data?.command ? commandTriggerSelect(item) : fileTrigger.onSelect(item);
     },
+    emptySearchResultsText: commandSource
+      ? "No matching files or commands"
+      : fileTrigger.emptySearchResultsText,
   };
 }
 
