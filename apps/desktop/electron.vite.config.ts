@@ -25,10 +25,17 @@ const photonWasmPath = requireFromPi.resolve(
   "@silvia-odwyer/photon-node/photon_rs_bg.wasm",
 );
 
+// Rollup reports module ids with forward slashes on every platform, while
+// Node's realpathSync returns backslashes on Windows. Canonicalize before any
+// comparison so the Pi runtime rewrite and its build-time guards still fire.
+const normalizeModuleId = (id: string) => id.replace(/\\/g, "/");
+
 // Pi's config.js is the anchor for codemode's bundled runtime: the emitted
 // codemode-worker.js and quickjs.wasm resolve relative to whichever chunk ends
 // up containing it, so both the transform and the guard below key off its id.
-const piConfigModuleId = realpathSync(join(piPackageDirectory, "dist/config.js"));
+const piConfigModuleId = normalizeModuleId(
+  realpathSync(join(piPackageDirectory, "dist/config.js")),
+);
 const piCodemodeWorkerEntry = join(
   piPackageDirectory,
   "dist/extensions/codemode/worker.js",
@@ -116,7 +123,7 @@ function rewritePiQuickJsWasmResolution(): Plugin {
     name: "pigui-pi-quickjs-wasm-path",
     apply: "build",
     transform(code, id) {
-      if (id !== piConfigModuleId) {
+      if (normalizeModuleId(id) !== piConfigModuleId) {
         return null;
       }
       const occurrences = code.split(QUICKJS_WASM_REQUIRE).length - 1;
@@ -156,7 +163,8 @@ function assertPiConfigChunkLocation(): Plugin {
     generateBundle(_options, bundle) {
       const chunk = Object.values(bundle).find(
         (output) =>
-          output.type === "chunk" && output.moduleIds.includes(piConfigModuleId),
+          output.type === "chunk" &&
+          output.moduleIds.some((moduleId) => normalizeModuleId(moduleId) === piConfigModuleId),
       );
       if (!chunk) {
         throw new Error("No emitted main chunk contains pi's dist/config.js.");
@@ -204,7 +212,7 @@ function dedupePiPackages(): Plugin {
 // above): fail if any @earendil-works package ends up under more than one real
 // directory in the bundle, and require the OAuth loader exactly once — its
 // `bundledLoaders` registry is the module state that must not split.
-const piScopePattern = /\/node_modules\/@earendil-works\/([^/]+)\//g;
+const piScopePattern = /[/\\]node_modules[/\\]@earendil-works[/\\]([^/\\]+)[/\\]/g;
 
 // Emitted-code markers for a live OAuth loader registry. moduleIds cannot see
 // the shipped v0.1.0 failure: the second pi-ai copy's registration wrote a
@@ -231,7 +239,8 @@ function assertSinglePiPackageCopy(): Plugin {
           continue;
         }
         emitted += output.code;
-        for (const id of output.moduleIds) {
+        for (const rawId of output.moduleIds) {
+          const id = normalizeModuleId(rawId);
           piScopePattern.lastIndex = 0;
           let match: RegExpExecArray | null;
           while ((match = piScopePattern.exec(id))) {

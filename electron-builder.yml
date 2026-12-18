@@ -80,6 +80,29 @@ appImage:
 deb:
   artifactName: ${productName}-${version}-x64.${ext}
 
+# Windows is not an officially published target upstream, but the Electron
+# shell and backend already carry win32 branches. Keep signing off so an
+# unsigned local build can be produced without an Authenticode certificate.
+win:
+  forceCodeSigning: false
+  # electron-builder converts a >=256px PNG to the multi-resolution ICO.
+  icon: build/icon-512.png
+  executableName: Pace
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  artifactName: ${productName}-${version}-win-x64.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  installerLanguages:
+    - zh_CN
+    - en_US
+  language: "2052"
+
 linux:
   # Global forceCodeSigning stays on for macOS. Linux has no signing identity
   # in CI; setting false here stops this platform from inheriting the global flag.
