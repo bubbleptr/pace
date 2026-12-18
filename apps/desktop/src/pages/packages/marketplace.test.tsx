@@ -85,6 +85,87 @@ beforeEach(() => {
     );
 });
 
+it("imports a selected skill folder from either resource entry point", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "select_local_resource") return "C:\\skills\\review";
+    if (command === "add_local_resource") return { conflict: false, kind: "skill", path: "C:\\agent\\skills\\review" };
+    if (command === "search_package_catalog") return catalog;
+    if (command === "check_package_updates") return { updates: [] };
+    return { progress: [] };
+  });
+  view();
+  fireEvent.click(screen.getByRole("button", { name: "Add skill folder" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("select_local_resource", { kind: "directory" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("add_local_resource", { path: "C:\\skills\\review" }));
+  fireEvent.click(screen.getByRole("button", { name: "Resources & configuration" }));
+  const dialog = screen.getByRole("dialog", { name: "Resources & configuration" });
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Add skill folder" })).not.toBeDisabled());
+  fireEvent.click(within(dialog).getByRole("button", { name: "Add skill folder" }));
+  await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "add_local_resource")).toHaveLength(2));
+});
+
+it("does not import or report success when the skill folder picker is canceled", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "select_local_resource") return null;
+    if (command === "search_package_catalog") return catalog;
+    return { updates: [] };
+  });
+  view();
+  fireEvent.click(screen.getByRole("button", { name: "Add skill folder" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("select_local_resource", { kind: "directory" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add skill folder" })).not.toBeDisabled());
+  expect(invoke).not.toHaveBeenCalledWith("add_local_resource", expect.anything());
+  expect(screen.queryByText(/Takes effect in the next new Session/)).not.toBeInTheDocument();
+});
+
+it("clears previous success feedback when a later folder picker is canceled", async () => {
+  let selection: string | null = "C:\\extensions\\tool.ts";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "select_local_resource") return selection;
+    if (command === "add_local_resource") return { conflict: false };
+    if (command === "search_package_catalog") return catalog;
+    return { updates: [] };
+  });
+  view();
+  fireEvent.click(screen.getByRole("button", { name: "Add local resource" }));
+  expect(await screen.findByText(/Takes effect in the next new Session/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add skill folder" })).not.toBeDisabled());
+  selection = null;
+  fireEvent.click(screen.getByRole("button", { name: "Add skill folder" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add skill folder" })).not.toBeDisabled());
+  expect(screen.queryByText(/Takes effect in the next new Session/)).not.toBeInTheDocument();
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "add_local_resource")).toHaveLength(1);
+});
+
+it.each([false, true])("confirms a skill folder replacement (%s)", async confirmed => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(confirmed);
+  try {
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "select_local_resource") return "C:\\skills\\review";
+      if (command === "add_local_resource") return args?.overwrite ? { conflict: false } : { conflict: true, path: "C:\\agent\\skills\\review" };
+      if (command === "search_package_catalog") return catalog;
+      return { updates: [] };
+    });
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Add skill folder" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Overwrite C:\\agent\\skills\\review")));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add skill folder" })).not.toBeDisabled());
+    expect(vi.mocked(invoke).mock.calls.filter(([command, args]) => command === "add_local_resource" && args?.overwrite)).toHaveLength(confirmed ? 1 : 0);
+  } finally { confirm.mockRestore(); }
+});
+
+it("reports picker errors without attempting an import", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "select_local_resource") throw new Error("picker failed");
+    if (command === "search_package_catalog") return catalog;
+    return { updates: [] };
+  });
+  view();
+  fireEvent.click(screen.getByRole("button", { name: "Add skill folder" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("picker failed");
+  expect(invoke).not.toHaveBeenCalledWith("add_local_resource", expect.anything());
+});
+
 it("keeps local packages and diagnostics manageable when discovery is offline", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "search_package_catalog") throw new Error("offline");

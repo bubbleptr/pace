@@ -750,13 +750,13 @@ ipcMain.handle(
     }
 
     if (input.command === "select_local_resource") {
-      // openFile + openDirectory together is macOS-only; Windows/Linux only honor
-      // one, so fall back to file selection there (skills are the only directory
-      // resource kind, and they're rarer than single-file extensions/prompts/themes).
-      const properties: Array<"openFile" | "openDirectory"> =
-        process.platform === "darwin" ? ["openFile", "openDirectory"] : ["openFile"];
+      // Windows and Linux require separate file and directory dialogs.
+      const directory = input.args?.kind === "directory";
+      const properties: Array<"openFile" | "openDirectory"> = directory
+        ? ["openDirectory"]
+        : process.platform === "darwin" ? ["openFile", "openDirectory"] : ["openFile"];
       const owner = mainWindow ?? BrowserWindow.getFocusedWindow();
-      const options = { title: "Add local resource", properties, filters: [{ name: "Pi resources", extensions: ["ts", "js", "md", "json"] }] };
+      const options = { title: directory ? "Add skill folder" : "Add local resource", properties, ...(directory ? {} : { filters: [{ name: "Pi resources", extensions: ["ts", "js", "md", "json"] }] }) };
       return (owner ? dialog.showOpenDialog(owner, options) : dialog.showOpenDialog(options))
         .then(result => result.canceled ? null : result.filePaths[0] ?? null);
     }

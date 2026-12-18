@@ -822,6 +822,13 @@ export function Marketplace({
             onClick={() => void actions.run("select_local_resource", {})}
           />
           <Button
+            label="Add skill folder"
+            variant="ghost"
+            size="sm"
+            isDisabled={actions.pending}
+            onClick={() => void actions.run("select_local_resource", { kind: "directory" })}
+          />
+          <Button
             label="Resources & configuration"
             variant="ghost"
             size="sm"
@@ -865,6 +872,11 @@ export function Marketplace({
                       onClick={() =>
                         void actions.run("select_local_resource", {})
                       }
+                    />
+                    <Button
+                      label="Add skill folder"
+                      isDisabled={actions.pending}
+                      onClick={() => void actions.run("select_local_resource", { kind: "directory" })}
                     />
                     <Button
                       label="Run environment check"

@@ -30,7 +30,7 @@ Theme 只影响 Pi 终端，GUI 只读展示。drop-in 没有 Package Filter，�
 
 ### 3. 本地文件只提供 Add local resource
 
-安装框接收 npm / git 来源，交给 SDK 校验与安装。本地 extension 文件（`.ts` / `.js`）、prompt（`.md`）、theme（`.json`）和含 `SKILL.md` 的 Skill 目录由 Add local resource 复制到对应约定目录；同名覆盖与删除必须确认，删除 Skill 会删除整个目录。
+安装框接收 npm / git 来源，交给 SDK 校验与安装。本地 extension 文件（`.ts` / `.js`）、prompt（`.md`）、theme（`.json`）和含 `SKILL.md` 的 Skill 目录由 Add local resource 复制到对应约定目录；同名覆盖与删除必须确认，删除 Skill 会删除整个目录。覆盖先删除旧目标再复制，并非跨进程原子操作；并发写入可能导致数据丢失或部分复制，覆盖前应停止其他写入并自行备份。
 
 不提供 Register（`pi install ./path` 的 GUI 版）：它与复制进约定目录重复，原文件移动后 Pi 还会报告登记路径缺失。CLI 已登记的本地 Package 仍可展示与卸载，卸载只移除登记，保留源文件。
 

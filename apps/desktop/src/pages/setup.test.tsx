@@ -159,17 +159,25 @@ it("validates install sources, prevents duplicate installs and shows returned pr
 });
 
 
-it("confirms local replacement and package removal before writing", async () => {
-  vi.mocked(invoke).mockReset();
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+it("confirms local replacement before writing", async () => {
+  vi.mocked(invoke).mockReset().mockImplementation(async (command, args) => {
     if (command === "select_local_resource") return "/tmp/foo.ts";
     if (command === "add_local_resource" && !args?.overwrite) return { conflict: true, path: "/agent/extensions/foo.ts" };
     return { progress: [], updates: [] };
   });
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  try {
+    render(<QueryClientProvider client={new QueryClient()}><ResourceManagement inventory={inventory} selected="extensions" /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Add local resource" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("add_local_resource", { path: "/tmp/foo.ts", overwrite: true }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Overwrite /agent/extensions/foo.ts"));
+  } finally { confirm.mockRestore(); }
+});
+
+it("confirms package removal before writing", async () => {
+  vi.mocked(invoke).mockReset().mockResolvedValue({ progress: [], updates: [] });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<QueryClientProvider client={new QueryClient()}><ResourceManagement inventory={inventory} selected="packages" /></QueryClientProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Add local resource" }));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("add_local_resource", { path: "/tmp/foo.ts", overwrite: true }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Remove @pi/code" })).not.toBeDisabled());
   confirm.mockReturnValueOnce(false);
   fireEvent.click(screen.getByRole("button", { name: "Remove @pi/code" }));
