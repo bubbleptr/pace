@@ -31,6 +31,7 @@
     "package:linux": "bun run build:release && bun run stage:node-pty && electron-builder --config electron-builder.yml --linux dir --x64 --publish never",
     "dist:linux": "bun run build:release && bun run stage:node-pty && electron-builder --config electron-builder.yml --linux --x64 --publish never",
     "dist:win": "bun run build && bun run stage:node-pty && electron-builder --config electron-builder.yml --win nsis --x64 --publish never -c.forceCodeSigning=false",
+    "package:win": "node scripts/package-windows.mjs",
     "stage:node-pty": "node scripts/stage-node-pty.mjs",
     "preview": "bun --filter @pace/desktop preview"
   },

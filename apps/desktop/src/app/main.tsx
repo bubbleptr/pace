@@ -24,6 +24,9 @@ import { SessionProjectionsProvider } from "@/entities/session/use-session-proje
 import { SessionNotifications } from "@/features/session-notifications";
 import { startModelCatalogInvalidationBridge } from "@/entities/model/use-model-catalog";
 import { invoke, isElectronRuntime, onNavigateRequest } from "@/shared/runtime";
+import { InternationalizationProvider } from "@astryxdesign/core";
+import { astryxZhCNOverrides } from "@/shared/i18n-astryx-zh";
+import { applyDocumentLanguage, useLanguage, useTranslation } from "@/shared/i18n";
 import { Theme } from "@astryxdesign/core";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 // Astryx CSS is @imported inside styles.css (after tailwindcss) so its
@@ -46,6 +49,7 @@ function isPreflightExemptPath(pathname: string) {
 }
 
 function PreflightGate({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const pathname = useRouterState({
     // Location changes before Outlet commits the new match. Releasing the old
@@ -83,7 +87,7 @@ function PreflightGate({ children }: { children: React.ReactNode }) {
   if (statusQuery.isLoading || (statusQuery.isFetching && !statusQuery.data)) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-6 text-sm text-muted">
-        Checking environment readiness…
+        {t("Checking environment readiness…")}
       </main>
     );
   }
@@ -91,7 +95,7 @@ function PreflightGate({ children }: { children: React.ReactNode }) {
   if (statusQuery.isError) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-6 text-sm text-danger">
-        Could not load environment preflight status:{" "}
+        {t("Could not load environment preflight status:")}{" "}
         {statusQuery.error instanceof Error
           ? statusQuery.error.message
           : String(statusQuery.error)}
@@ -102,7 +106,7 @@ function PreflightGate({ children }: { children: React.ReactNode }) {
   if (!statusQuery.data?.completedAt && !onExemptRoute) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-6 text-sm text-muted">
-        Opening environment check…
+        {t("Opening environment check…")}
       </main>
     );
   }
@@ -110,15 +114,29 @@ function PreflightGate({ children }: { children: React.ReactNode }) {
   return children;
 }
 
-const rootRoute = createRootRoute({
-  component: () => (
-    <>
+function LocalizedApp() {
+  const language = useLanguage();
+  // The stored language must reach the DOM on startup too, not only after a
+  // switch from Settings.
+  useEffect(() => {
+    applyDocumentLanguage(language);
+  }, [language]);
+
+  return (
+    <InternationalizationProvider
+      locale={language}
+      overrides={{ "zh-CN": astryxZhCNOverrides }}
+    >
       <PreflightGate>
         <Outlet />
       </PreflightGate>
       <SettingsDialog />
-    </>
-  ),
+    </InternationalizationProvider>
+  );
+}
+
+const rootRoute = createRootRoute({
+  component: LocalizedApp,
 });
 
 const indexRoute = createRoute({
