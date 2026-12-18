@@ -37,7 +37,6 @@ describe("Electron shell", () => {
     expect(chrome).toContain('vibrancy: "under-window"');
     expect(chrome).toContain('backgroundColor: "#00000000"');
     expect(chrome).toContain('platform === "darwin"');
-    expect(chrome).toContain('platform === "linux"');
     expect(chrome).toContain("frame: true");
     expect(chrome).not.toContain("titleBarOverlay");
   });

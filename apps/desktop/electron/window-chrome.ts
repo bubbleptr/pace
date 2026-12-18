@@ -2,9 +2,10 @@
  * Native window chrome per OS.
  *
  * macOS hides the title bar so Pace's 40px header can host the traffic lights.
- * Linux keeps the default decorated frame: the window manager draws the title
- * and min/max/close. Hiding the title bar there is frameless, and a client-side
- * caption overlay sits on top of Pace's own header.
+ * Linux and Windows keep the default decorated frame: the window manager draws
+ * the title and min/max/close. Hiding the title bar there is frameless with no
+ * caption controls at all, and Pace draws none of its own, so the window would
+ * be impossible to minimize, maximize or close.
  */
 export type WindowChromeOptions = {
   frame?: boolean;
@@ -30,9 +31,5 @@ export function platformWindowChrome(platform: NodeJS.Platform): WindowChromeOpt
     };
   }
 
-  if (platform === "linux") {
-    return { frame: true };
-  }
-
-  return { titleBarStyle: "hidden" };
+  return { frame: true };
 }

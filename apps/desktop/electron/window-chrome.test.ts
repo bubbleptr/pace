@@ -17,7 +17,11 @@ describe("platform window chrome", () => {
     expect(platformWindowChrome("linux")).toEqual({ frame: true });
   });
 
-  it("does not invent window controls for other platforms", () => {
-    expect(platformWindowChrome("win32")).toEqual({ titleBarStyle: "hidden" });
+  it("keeps the Windows caption buttons instead of a frameless window", () => {
+    expect(platformWindowChrome("win32")).toEqual({ frame: true });
+  });
+
+  it("falls back to a decorated frame on unknown platforms", () => {
+    expect(platformWindowChrome("freebsd" as NodeJS.Platform)).toEqual({ frame: true });
   });
 });
