@@ -14,7 +14,7 @@ import { createMockPackages } from "./packages";
 export const mockProject = "/dev/Pace-Mock";
 const timestamp = "2026-09-09T08:00:00.000Z";
 
-// Prompt-command catalog for the composer's "/" menu and "+" insert menu —
+// Prompt-command catalog for the composer's "@" menu and "+" insert menu —
 // long descriptions on purpose so the trigger menu's two-line items and the
 // palette's truncation are visible in screenshots.
 const promptCommandCatalog = {

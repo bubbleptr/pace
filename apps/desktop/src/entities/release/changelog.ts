@@ -15,6 +15,40 @@ export type ChangelogRelease = {
 // Ship release notes with the app so the history is also available offline.
 export const changelogReleases: readonly ChangelogRelease[] = [
   {
+    version: "0.3.1",
+    date: "2026-12-18",
+    title: "Windows build, custom providers and a Chinese interface",
+    summary: "The first Windows x64 build of Pace, with custom providers in Settings, an English / 简体中文 interface switch, and the bundled Pi engine upgraded to 1.10.0.",
+    url: "https://github.com/tiantangliwai/pace/releases/tag/v0.3.1",
+    changes: [
+      {
+        kind: "added",
+        title: "Windows x64 installer",
+        description: "Pace now ships a Windows x64 NSIS installer that lets you choose the installation directory. The window keeps the system title bar, so minimize, maximize and close are always available.",
+      },
+      {
+        kind: "added",
+        title: "Custom providers",
+        description: "Settings → Providers has a Custom providers section: add a provider with its API format (OpenAI Completions, OpenAI Responses or Anthropic Messages), base URL, API key and models. Entries are stored in Pi's models.json and can be edited or removed at any time.",
+      },
+      {
+        kind: "added",
+        title: "Chinese interface",
+        description: "Settings → General switches the interface between English and 简体中文. The choice is remembered on this machine, and anything without a translation stays in English.",
+      },
+      {
+        kind: "improved",
+        title: "Bundled Pi 1.10.0",
+        description: "The bundled Pi engine is upgraded from 1.3.0 to 1.10.0.",
+      },
+      {
+        kind: "fixed",
+        title: "Update checks use this fork",
+        description: "In-app update checks now look for releases on tiantangliwai/pace.",
+      },
+    ],
+  },
+  {
     version: "0.3.0",
     date: "2026-10-10",
     title: "Comment on pages in the browser",

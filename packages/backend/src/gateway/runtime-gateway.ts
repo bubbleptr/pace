@@ -52,12 +52,16 @@ export type CreateRuntimeSessionInput = {
   modelSelection?: RuntimeModelSelection;
 };
 
+type RuntimeIdentityHighWater = { runSeq: number; nextUserIndex: number };
+
 export type ResumeRuntimeSessionInput = CreateRuntimeSessionInput & {
+  identityHighWater?: RuntimeIdentityHighWater;
   piSessionId: string;
   sessionFile: string;
 };
 
 export type ForkRuntimeSessionInput = CreateRuntimeSessionInput & {
+  identityHighWater?: RuntimeIdentityHighWater;
   sourcePiSessionId: string;
   sourceSessionFile: string;
   piEntryId: string;
@@ -478,6 +482,7 @@ async function dispatchRuntimeGatewayRequest(input: {
         projectId,
         piSessionId,
         sessionFile: requiredString(params.sessionFile, "sessionFile"),
+        ...(journaled.length ? { identityHighWater: identityHighWaterFromJournal(journaled, piSessionId) } : {}),
         cwd,
         checkout: rebuilt
           ? rewriteRebuiltCheckoutPaths(params.checkout, cwd)
@@ -519,6 +524,9 @@ async function dispatchRuntimeGatewayRequest(input: {
         sessionId,
         projectId,
         sourcePiSessionId,
+        ...(preparedForkJournal?.eventsBeforeForkPoint.length ? {
+          identityHighWater: identityHighWaterFromJournal(preparedForkJournal.eventsBeforeForkPoint, sourcePiSessionId),
+        } : {}),
         sourceSessionFile: requiredString(
           params.sourceSessionFile,
           "sourceSessionFile",
@@ -1121,6 +1129,39 @@ async function persistModelSelection(input: {
     ...current,
     ...(input.selection ? { modelSelection: { ...input.selection } } : {}),
   });
+}
+
+// Run and prompt identities count different events: a run may contain several
+// users, and not every run corresponds to a prompt. Inspect both independently.
+function identityHighWaterFromJournal(events: RuntimeGatewayEventEnvelope[], piSessionId: string): RuntimeIdentityHighWater {
+  let runSeq = 0;
+  let nextUserIndex = 0;
+  const runPrefix = `${piSessionId}:run-`;
+  const userPrefix = `pi-sdk:${piSessionId}:user:`;
+  for (const event of events) {
+    const payload = event.payload;
+    for (const value of [payload.runId, payload.turnId, payload.messageId, payload.partId, event.turnId]) {
+      if (typeof value !== "string") continue;
+      if (value.startsWith(runPrefix)) {
+        const suffix = value.slice(runPrefix.length);
+        const match = /^(\d+)(?=:|$)/.exec(suffix);
+        if (match) {
+          const number = Number(match[1]);
+          if (!Number.isSafeInteger(number) || number >= Number.MAX_SAFE_INTEGER) throw new Error("Session run identity exceeds the safe range.");
+          runSeq = Math.max(runSeq, number);
+        }
+      }
+      if (value.startsWith(userPrefix)) {
+        const suffix = value.slice(userPrefix.length);
+        if (/^\d+$/.test(suffix)) {
+          const number = Number(suffix);
+          if (!Number.isSafeInteger(number) || number >= Number.MAX_SAFE_INTEGER) throw new Error("Session user identity exceeds the safe range.");
+          nextUserIndex = Math.max(nextUserIndex, number + 1);
+        }
+      }
+    }
+  }
+  return { runSeq, nextUserIndex };
 }
 
 async function prepareForkJournal(input: {

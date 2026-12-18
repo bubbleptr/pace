@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { RuntimePromptImage, WorkspaceFileMatch } from "@pace/core";
-import type { ChatComposerTrigger } from "@astryxdesign/core/Chat";
 import {
   ChatPromptInput as PromptInput,
   type ChatPromptInputHandle,
@@ -19,10 +18,10 @@ import {
 import {
   INSERT_CATALOG_KIND,
   commandToken,
+  commandTriggerActive,
   insertCatalogs,
   leadingCommandMatch,
-  slashTrigger,
-  slashTriggerActive,
+  mergeCommandTrigger,
   useDraftPromptCommandTarget,
   usePromptCommands,
   validateCommandSubmit,
@@ -272,11 +271,8 @@ export function SessionDraftComposer({
   );
   // A draft never queues — the Session starts idle — so extension commands
   // stay listed here; the Live composer applies its own queueMode filter.
-  const slashActive = slashTriggerActive(draft.prompt);
-  const trigger = useMemo(
-    () => slashTrigger(commands, { active: slashActive, queueMode: false }),
-    [commands, slashActive],
-  );
+  // Commands and file references share the "@" menu.
+  const commandActive = commandTriggerActive(draft.prompt);
   // "@" file references search the same target the static command catalog
   // resolves from — except the Chat workspace, which has no project files.
   const fileSearch = useWorkspaceFileSearch(
@@ -286,13 +282,15 @@ export function SessionDraftComposer({
     () => (fileSearch ? atTrigger(fileSearch) : null),
     [fileSearch],
   );
-  const inputTriggers = useMemo(
-    () =>
-      [trigger, fileTrigger].filter(
-        (entry): entry is ChatComposerTrigger => entry !== null,
-      ),
-    [trigger, fileTrigger],
-  );
+  const inputTriggers = useMemo(() => {
+    const merged = mergeCommandTrigger({
+      fileTrigger,
+      commands,
+      active: commandActive,
+      queueMode: false,
+    });
+    return merged ? [merged] : [];
+  }, [fileTrigger, commands, commandActive]);
   const leadingTokenFor = useCallback(
     (value: string) => leadingCommandMatch(value, commands),
     [commands],

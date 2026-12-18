@@ -53,6 +53,17 @@ describe("useInlineFileRefs", () => {
     expect(result.current.size).toBe(0);
   });
 
+  it("resolves Windows inline references through the Git-style protocol", async () => {
+    const resolve = vi.fn(async () => ({ files: ["src/a.ts"] }));
+    const windowsScope = { sessionId: "s1", cwd: "D:\\work\\repo", diffRoot: "d:\\WORK\\REPO" };
+    const { result } = renderHook(() =>
+      useInlineFileRefs(windowsScope, "See `src\\a.ts:3` and `..\\outside.ts`.", resolve),
+    );
+    await waitFor(() => expect(result.current.has("src\\a.ts:3")).toBe(true));
+    expect(resolve).toHaveBeenCalledWith("s1", ["src/a.ts"]);
+    expect(result.current.has("..\\outside.ts")).toBe(false);
+  });
+
   it("makes no request without a scope", async () => {
     const resolve = vi.fn(async () => ({ files: [] }));
     const { result } = renderHook(() =>

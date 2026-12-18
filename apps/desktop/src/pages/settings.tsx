@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
@@ -11,7 +12,7 @@ import {
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
-import { useCallback, useEffect, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, type ReactNode, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
@@ -29,11 +30,13 @@ import {
   AnimatedMessage,
   AnimatedPuzzle,
   AnimatedRobot,
+  AnimatedSettings,
   MoreHorizontal,
   RefreshCw,
 } from "@/shared/ui/icons";
 import { ChangelogSection } from "@/pages/settings-changelog";
 import { McpSettingsSection } from "@/pages/settings-mcp";
+import { CustomProvidersSection } from "@/pages/settings-custom-providers";
 import paceIcon from "../../../../build/icon-512.png";
 import { ProviderIcon } from "@/entities/provider/provider-icon";
 import { useModelCatalog } from "@/entities/model/use-model-catalog";
@@ -46,6 +49,16 @@ import {
 import { useUpdateStatus } from "@/entities/update/use-update-status";
 import { isModelVisible } from "@/entities/model/model-selector/model-selector-logic";
 import { invoke, revealProjectInFinder } from "@/shared/runtime";
+import { languageOptions, translate, useTranslation } from "@/shared/i18n";
+import {
+  colorModeOptions,
+  resolveColorMode,
+  themeOption,
+  themeOptions,
+  useAppearance,
+  type ColorMode,
+  type ThemeId,
+} from "@/shared/theme";
 import type { UpdateStatus } from "@/shared/update-protocol";
 import {
   showsSubscriptionCard,
@@ -65,22 +78,22 @@ async function listProviderAuthStatus() {
 
 function statusSummary(provider: ProviderAuthStatusItem) {
   if (!provider.configured || provider.mode === "none") {
-    return "Not configured";
+    return translate("Not configured");
   }
 
   if (provider.mode === "oauth") {
     return provider.statusLabel
-      ? `Subscription · ${provider.statusLabel}`
-      : "Subscription connected";
+      ? translate("Subscription · {label}", { label: provider.statusLabel })
+      : translate("Subscription connected");
   }
 
   if (provider.mode === "api_key") {
     return provider.keyHint
-      ? `API key · ${provider.keyHint}`
-      : "API key configured";
+      ? translate("API key · {hint}", { hint: provider.keyHint })
+      : translate("API key configured");
   }
 
-  return "Configured";
+  return translate("Configured");
 }
 
 function connectionEpochKey(providerId: string) {
@@ -109,11 +122,11 @@ const FAILURE_STATUS: Record<
 > = {
   auth: (mode) =>
     mode === "oauth"
-      ? { tone: "warning", label: "Sign-in expired", needsSignIn: true }
-      : { tone: "warning", label: "API key rejected" },
-  entitlement: () => ({ tone: "warning", label: "Not covered by your plan" }),
-  network: () => ({ tone: "danger", label: "Can't reach provider" }),
-  unknown: () => ({ tone: "danger", label: "Check failed" }),
+      ? { tone: "warning", label: translate("Sign-in expired"), needsSignIn: true }
+      : { tone: "warning", label: translate("API key rejected") },
+  entitlement: () => ({ tone: "warning", label: translate("Not covered by your plan") }),
+  network: () => ({ tone: "danger", label: translate("Can't reach provider") }),
+  unknown: () => ({ tone: "danger", label: translate("Check failed") }),
 };
 
 function connectionStatus(
@@ -123,7 +136,7 @@ function connectionStatus(
   // While a check runs the button carries the progress; the line keeps what
   // is currently known instead of repeating "Checking…".
   if (check.transportError) {
-    return { tone: "danger", label: "Check failed", detail: check.transportError };
+    return { tone: "danger", label: translate("Check failed"), detail: check.transportError };
   }
   const result = check.result;
   // Never checked: the credential summary is the whole story.
@@ -131,7 +144,7 @@ function connectionStatus(
   if (result.ok) {
     return {
       tone: "success",
-      label: "Working",
+      label: translate("Working"),
       title: `${result.modelId} · ${result.latencyMs} ms`,
     };
   }
@@ -182,7 +195,7 @@ function useProviderConnectionCheck(providerId: string): ProviderConnectionCheck
       !query.isFetching && query.isError
         ? query.error instanceof Error
           ? query.error.message
-          : "Connection test failed"
+          : translate("Connection test failed")
         : undefined,
     run,
   };
@@ -213,11 +226,12 @@ function ProviderStatusLine({ status }: { status: ConnectionStatus }) {
 }
 
 function ProviderStatusDetails({ detail }: { detail?: string }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!detail) return null;
   return (
     <Collapsible
-      trigger={<Text type="body" size="sm" color="secondary">Details</Text>}
+      trigger={<Text type="body" size="sm" color="secondary">{t("Details")}</Text>}
       isOpen={open}
       onOpenChange={setOpen}
     >
@@ -231,11 +245,13 @@ function ProviderStatusDetails({ detail }: { detail?: string }) {
 }
 
 function ProviderCheckButton({ check }: { check: ProviderConnectionCheck }) {
+  const { t } = useTranslation();
+
   return (
     <Button
       variant="ghost"
       size="sm"
-      label={check.checking ? "Checking…" : "Check"}
+      label={check.checking ? t("Checking…") : t("Check")}
       icon={<RefreshCw aria-hidden="true" />}
       isDisabled={check.checking}
       onClick={check.run}
@@ -276,6 +292,7 @@ function ProviderApiKeyCard({
   onSaved: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation();
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const saveMutation = useMutation({
@@ -323,17 +340,20 @@ function ProviderApiKeyCard({
               <ProviderCheckButton check={check} />
               <MoreMenu
                 icon={<MoreHorizontal aria-hidden="true" />}
-                label={`${provider.label} actions`}
+                label={t("{label} actions", { label: provider.label })}
                 size="sm"
                 variant="ghost"
                 isDisabled={removeMutation.isPending}
                 items={[
                   {
-                    label: "Remove key…",
+                    label: t("Remove key…"),
                     onClick: () => {
                       if (
                         window.confirm(
-                          `Remove credentials for ${provider.label}? This cannot be undone from the UI.`,
+                          t(
+                            "Remove credentials for {label}? This cannot be undone from the UI.",
+                            { label: provider.label },
+                          ),
                         )
                       ) {
                         removeMutation.mutate();
@@ -349,9 +369,9 @@ function ProviderApiKeyCard({
       <VStack gap={3} style={{ marginBlockStart: "var(--spacing-4)" }}>
         <ProviderStatusDetails detail={status.detail} />
         <TextInput
-          label={`${provider.label} API key`}
+          label={t("{label} API key", { label: provider.label })}
           isLabelHidden
-          placeholder="Paste API key"
+          placeholder={t("Paste API key")}
           type="password"
           value={apiKey}
           onChange={(value) => setApiKey(value)}
@@ -361,8 +381,8 @@ function ProviderApiKeyCard({
             variant="primary"
             label={
               provider.configured && provider.mode === "api_key"
-                ? "Replace key"
-                : "Save key"
+                ? t("Replace key")
+                : t("Save key")
             }
             isDisabled={!apiKey.trim() || saveMutation.isPending}
             onClick={() => saveMutation.mutate()}
@@ -391,6 +411,7 @@ function ProviderSubscriptionCard({
   onSaved: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
   const loginMutation = useMutation({
     mutationFn: () =>
@@ -426,10 +447,10 @@ function ProviderSubscriptionCard({
   const signedIn = provider.mode === "oauth";
   const showLogin = !signedIn || status.needsSignIn;
   const loginLabel = loginMutation.isPending
-    ? "Waiting for browser…"
+    ? t("Waiting for browser…")
     : signedIn
-      ? "Sign in again"
-      : "Login with subscription";
+      ? t("Sign in again")
+      : t("Login with subscription");
 
   return (
     <Card data-testid={`provider-subscription-${provider.id}`}>
@@ -442,15 +463,19 @@ function ProviderSubscriptionCard({
             {signedIn ? (
               <MoreMenu
                 icon={<MoreHorizontal aria-hidden="true" />}
-                label={`${provider.label} actions`}
+                label={t("{label} actions", { label: provider.label })}
                 size="sm"
                 variant="ghost"
                 isDisabled={logoutMutation.isPending}
                 items={[
                   {
-                    label: "Log out…",
+                    label: t("Log out…"),
                     onClick: () => {
-                      if (window.confirm(`Log out of ${provider.label} subscription?`)) {
+                      if (
+                        window.confirm(
+                          t("Log out of {label} subscription?", { label: provider.label }),
+                        )
+                      ) {
                         logoutMutation.mutate();
                       }
                     },
@@ -522,6 +547,7 @@ function ModelVisibilitySection({
   active: boolean;
   providerLabels: Record<string, string>;
 }) {
+  const { t } = useTranslation();
   const modelCatalog = useModelCatalog();
   const [refreshError, setRefreshError] = useState<string>();
   const { refresh: refreshCatalog } = modelCatalog;
@@ -531,7 +557,7 @@ function ModelVisibilitySection({
         () => setRefreshError(undefined),
         (error: unknown) => {
           setRefreshError(
-            error instanceof Error ? error.message : "Could not refresh models.",
+            error instanceof Error ? error.message : t("Could not refresh models."),
           );
         },
       );
@@ -552,7 +578,7 @@ function ModelVisibilitySection({
     ? undefined
     : modelCatalog.error instanceof Error
       ? modelCatalog.error.message
-      : "Could not load the model catalog.";
+      : t("Could not load the model catalog.");
   const [visibleModels, setVisibleModels] = useState(getVisibleModels);
 
   // The checkboxes show what the selector will actually list, so they run
@@ -586,27 +612,28 @@ function ModelVisibilitySection({
     >
       <VStack gap={2}>
         <Heading level={2} id="settings-models-heading">
-          Models
+          {t("Models")}
         </Heading>
         <Text as="p" type="supporting">
-          Choose which models the composer model selector offers.
+          {t("Choose which models the composer model selector offers.")}
         </Text>
         <HStack gap={3} vAlign="center" wrap="wrap">
           <Button
             variant="secondary"
-            label="Refresh models"
+            label={t("Refresh models")}
             isDisabled={catalogOffline || isRefreshing}
             onClick={() => runRefresh(true)}
           />
           {refreshedAt ? (
             <Text as="p" type="supporting">
-              Last refreshed · <time dateTime={refreshedAt}>{formatTimestamp(refreshedAt)}</time>
+              {t("Last refreshed ·")}{" "}
+              <time dateTime={refreshedAt}>{formatTimestamp(refreshedAt)}</time>
             </Text>
           ) : null}
         </HStack>
         {catalogOffline ? (
           <Text as="p" type="supporting">
-            Refresh is unavailable while PI_OFFLINE is set.
+            {t("Refresh is unavailable while PI_OFFLINE is set.")}
           </Text>
         ) : null}
         {refreshError ? (
@@ -634,7 +661,7 @@ function ModelVisibilitySection({
 
       {isLoading ? (
         <Text as="p" type="supporting">
-          Loading…
+          {t("Loading…")}
         </Text>
       ) : null}
       {errorMessage ? (
@@ -649,7 +676,7 @@ function ModelVisibilitySection({
       ) : null}
       {!isLoading && !errorMessage && models.length === 0 ? (
         <Text as="p" type="supporting">
-          No models are available yet. Configure a provider in Providers first.
+          {t("No models are available yet. Configure a provider in Providers first.")}
         </Text>
       ) : null}
 
@@ -668,7 +695,7 @@ function ModelVisibilitySection({
               <ProviderIcon providerId={group.provider} label={label} />
               <Heading level={3}>{label}</Heading>
               <CheckboxInput
-                label="Select all"
+                label={t("Select all")}
                 size="sm"
                 style={{ marginInlineStart: "auto" }}
                 value={
@@ -690,7 +717,7 @@ function ModelVisibilitySection({
               <CheckboxList
                 hasDividers
                 isLabelHidden
-                label={`${label} models`}
+                label={t("{label} models", { label })}
                 width="100%"
               >
                 {group.models.map((model) => (
@@ -723,25 +750,31 @@ function ModelVisibilitySection({
 function updateStatusText(status: UpdateStatus) {
   switch (status.state) {
     case "disabled":
-      return status.reason ?? "Updates are unavailable in this build.";
+      return status.reason ?? translate("Updates are unavailable in this build.");
     case "idle":
-      return "You're up to date.";
+      return translate("You're up to date.");
     case "checking":
-      return "Checking for updates…";
+      return translate("Checking for updates…");
     case "available":
       return status.availableVersion
-        ? `Version ${status.availableVersion} is available.`
-        : "An update is available.";
+        ? translate("Version {version} is available.", {
+            version: status.availableVersion,
+          })
+        : translate("An update is available.");
     case "downloading":
       return typeof status.progressPercent === "number"
-        ? `Downloading update… ${Math.round(status.progressPercent)}%`
-        : "Downloading update…";
+        ? translate("Downloading update… {percent}%", {
+            percent: Math.round(status.progressPercent),
+          })
+        : translate("Downloading update…");
     case "ready":
       return status.availableVersion
-        ? `Version ${status.availableVersion} is ready to install.`
-        : "An update is ready to install.";
+        ? translate("Version {version} is ready to install.", {
+            version: status.availableVersion,
+          })
+        : translate("An update is ready to install.");
     case "error":
-      return status.message ?? "Could not check for updates.";
+      return status.message ?? translate("Could not check for updates.");
   }
 }
 
@@ -768,6 +801,7 @@ function formatDiagnostics(info: RuntimeInfo): string {
 }
 
 function AboutUpdatesSection() {
+  const { t } = useTranslation();
   const status = useUpdateStatus();
   const runtimeQuery = useQuery({
     queryKey: ["runtime-info"],
@@ -796,14 +830,16 @@ function AboutUpdatesSection() {
     >
       <VStack gap={2}>
         <Heading level={2} id="settings-about-heading">
-          About & Updates
+          {t("About & Updates")}
         </Heading>
         <HStack gap={3} vAlign="center">
           <img src={paceIcon} alt="" className="size-20 shrink-0" />
           <VStack gap={1}>
-            <Heading level={3}>Pace Agent</Heading>
+            <Heading level={3}>{t("Pace Agent")}</Heading>
             <Text as="p" type="supporting">
-              {status ? `Version ${status.currentVersion}` : "Loading version…"}
+              {status
+                ? t("Version {version}", { version: status.currentVersion })
+                : t("Loading version…")}
             </Text>
             {runtimeQuery.data?.piVersion ? (
               <Text as="p" type="supporting">
@@ -828,7 +864,7 @@ function AboutUpdatesSection() {
         <HStack gap={2} wrap="wrap">
           <Button
             variant="primary"
-            label="Check for updates"
+            label={t("Check for updates")}
             isDisabled={
               !status ||
               status.state === "disabled" ||
@@ -840,14 +876,14 @@ function AboutUpdatesSection() {
           {status?.state === "ready" ? (
             <Button
               variant="primary"
-              label="Restart to update"
+              label={t("Restart to update")}
               isDisabled={installMutation.isPending}
               onClick={() => installMutation.mutate()}
             />
           ) : null}
           <Button
             variant="secondary"
-            label={diagnosticsCopied ? "Copied" : "Copy diagnostics"}
+            label={diagnosticsCopied ? t("Copied") : t("Copy diagnostics")}
             isDisabled={!runtimeQuery.data}
             onClick={() => {
               void copyDiagnostics();
@@ -860,6 +896,7 @@ function AboutUpdatesSection() {
 }
 
 function ChatsSettingsSection({ enabled }: { enabled: boolean }) {
+  const { t } = useTranslation();
   const rootQuery = useQuery({
     queryKey: ["chat-workspace-root"],
     queryFn: () => invoke<{ path: string }>("get_chat_workspace_root"),
@@ -876,20 +913,22 @@ function ChatsSettingsSection({ enabled }: { enabled: boolean }) {
     >
       <VStack gap={2}>
         <Heading level={2} id="settings-chats-heading">
-          Chats
+          {t("Chats")}
         </Heading>
         <Text as="p" type="supporting">
-          Each Chat Session works in its own folder under this directory.
+          {t("Each Chat Session works in its own folder under this directory.")}
         </Text>
       </VStack>
       <Card>
         <VStack gap={3}>
           <Text as="p" type="supporting">
-            {rootQuery.isPending ? "Loading…" : path || "Chat workspace path unavailable."}
+            {rootQuery.isPending
+              ? t("Loading…")
+              : path || t("Chat workspace path unavailable.")}
           </Text>
           <Button
             variant="secondary"
-            label="Open folder"
+            label={t("Open folder")}
             isDisabled={!path}
             onClick={() => {
               void revealProjectInFinder(path, { ensure: true });
@@ -897,6 +936,169 @@ function ChatsSettingsSection({ enabled }: { enabled: boolean }) {
           />
         </VStack>
       </Card>
+    </VStack>
+  );
+}
+
+/**
+ * Color theme + light/dark mode. The picker is a small radio group of swatch
+ * cards so a palette can be judged before it is applied; <Theme> picks up the
+ * saved preference from the same store without a restart.
+ */
+function AppearanceSettingsSection() {
+  const { t } = useTranslation();
+  const { theme, mode, effectiveMode, setTheme, setMode } = useAppearance();
+  const groupRef = useRef<HTMLDivElement>(null);
+  const forcedMode = themeOption(theme).forcedMode;
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(event.key)) {
+      return;
+    }
+    event.preventDefault();
+    const buttons = Array.from(
+      groupRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [],
+    );
+    if (buttons.length === 0) return;
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+    const next = buttons[(current + step + buttons.length) % buttons.length];
+    next.focus();
+    setTheme(next.dataset.themeId as ThemeId);
+  };
+
+  return (
+    <VStack
+      as="section"
+      aria-labelledby="settings-appearance-heading"
+      gap={3}
+      data-testid="settings-appearance"
+    >
+      <VStack gap={2}>
+        <Heading level={3} id="settings-appearance-heading">
+          {t("Appearance")}
+        </Heading>
+        <Text as="p" type="supporting">
+          {t("Choose the colors Pace uses for its interface.")}
+        </Text>
+      </VStack>
+      <div
+        ref={groupRef}
+        role="radiogroup"
+        aria-label={t("Theme")}
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+          gap: "var(--spacing-3)",
+        }}
+        onKeyDown={onKeyDown}
+      >
+        {themeOptions.map((option) => (
+          <button
+            className="pigui-theme-option"
+            type="button"
+            role="radio"
+            aria-checked={theme === option.id}
+            data-testid={`theme-option-${option.id}`}
+            data-theme-id={option.id}
+            key={option.id}
+            onClick={() => setTheme(option.id)}
+          >
+            <span className="pigui-theme-swatches" aria-hidden="true">
+              {option.swatches.map((color) => (
+                <span
+                  className="pigui-theme-swatch"
+                  key={color}
+                  style={{ backgroundColor: color }}
+                />
+              ))}
+            </span>
+            <Text type="body" size="sm" weight="semibold">
+              {option.label}
+            </Text>
+            <Text type="supporting" size="sm" color="secondary">
+              {t(option.description)}
+            </Text>
+          </button>
+        ))}
+      </div>
+      {forcedMode ? (
+        <Text as="p" type="supporting">
+          {t("This theme always uses dark colors.")}
+        </Text>
+      ) : (
+        <Card>
+          <RadioList
+            label={t("Color mode")}
+            value={effectiveMode}
+            onChange={(value) => {
+              if (value === "system" || value === "light" || value === "dark") {
+                setMode(value as ColorMode);
+              }
+            }}
+          >
+            {colorModeOptions.map((option) => (
+              <RadioListItem
+                key={option.value}
+                value={option.value}
+                label={t(option.label)}
+                description={t(option.description)}
+              />
+            ))}
+          </RadioList>
+        </Card>
+      )}
+      <Text as="p" type="supporting">
+        {t("The theme applies immediately and is remembered on this device.")}
+      </Text>
+    </VStack>
+  );
+}
+
+function GeneralSettingsSection() {
+  const { t, language, setLanguage } = useTranslation();
+
+  return (
+    <VStack
+      as="section"
+      aria-labelledby="settings-general-heading"
+      gap={5}
+      data-testid="settings-general"
+    >
+      <VStack gap={3}>
+        <VStack gap={2}>
+          <Heading level={2} id="settings-general-heading">
+            {t("General")}
+          </Heading>
+          <Text as="p" type="supporting">
+            {t("Choose the language Pace uses for its interface.")}
+          </Text>
+        </VStack>
+        <Card>
+          <RadioList
+            label={t("Language")}
+            value={language}
+            onChange={(value) => {
+              if (value === "en" || value === "zh-CN") {
+                setLanguage(value);
+              }
+            }}
+          >
+            {languageOptions.map((option) => (
+              <RadioListItem
+                key={option.value}
+                value={option.value}
+                label={option.label}
+                description={t(option.description)}
+              />
+            ))}
+          </RadioList>
+        </Card>
+        <Text as="p" type="supporting">
+          {t("The language applies immediately. Untranslated screens stay in English.")}
+        </Text>
+      </VStack>
+      <AppearanceSettingsSection />
     </VStack>
   );
 }
@@ -913,21 +1115,22 @@ function SettingsContent({
   compact: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation();
   const updateStatus = useUpdateStatus();
   const updateIndicator =
     updateStatus?.state === "ready" ? (
       <Token
         size="sm"
         color="green"
-        label="Ready"
-        description="Update ready to install"
+        label={t("Ready")}
+        description={t("Update ready to install")}
       />
     ) : updateStatus?.state === "available" || updateStatus?.state === "downloading" ? (
       <Token
         size="sm"
         color="blue"
-        label="Update"
-        description="Update available"
+        label={t("Update")}
+        description={t("Update available")}
       />
     ) : undefined;
   const [tab, setTab] = useState<AuthTab>("subscription");
@@ -986,10 +1189,10 @@ function SettingsContent({
       }}
       header={
         <VStack gap={0}>
-          <DialogHeader title="Settings" onOpenChange={onClose} hasDivider />
+          <DialogHeader title={t("Settings")} onOpenChange={onClose} hasDivider />
           {compact ? (
             <TabList
-              aria-label="Settings sections"
+              aria-label={t("Settings sections")}
               value={section}
               onChange={(value) => onSectionChange(value as SettingsSection)}
               layout="fill"
@@ -999,7 +1202,7 @@ function SettingsContent({
                 <Tab
                   key={item.id}
                   value={item.id}
-                  label={item.id === "about" ? "About" : item.label}
+                  label={item.id === "about" ? t("About") : t(item.label)}
                   endContent={item.id === "about" ? updateIndicator : undefined}
                   style={{
                     paddingInline: "var(--spacing-2)",
@@ -1022,12 +1225,12 @@ function SettingsContent({
             width="calc(var(--spacing-10) * 7)"
             hasDivider
           >
-            <SideNav aria-label="Settings sections" style={{ width: "100%" }}>
+            <SideNav aria-label={t("Settings sections")} style={{ width: "100%" }}>
               <VStack gap={1}>
                 {settingsSections.map(({ id, label, icon: Icon }) => (
                   <SideNavItem
                     key={id}
-                    label={label}
+                    label={t(label)}
                     endContent={id === "about" ? updateIndicator : undefined}
                     icon={
                       <Icon
@@ -1060,17 +1263,18 @@ function SettingsContent({
             >
               <VStack gap={2}>
                 <Heading level={2} id="settings-providers-heading">
-                  Providers
+                  {t("Providers")}
                 </Heading>
                 <Text as="p" type="supporting">
-                  Configure model credentials. Keys are stored in Pi{" "}
-                  <code>auth.json</code> and never shown in full after save.
+                  {t("Configure model credentials. Keys are stored in Pi")}{" "}
+                  <code>auth.json</code>{" "}
+                  {t("and never shown in full after save.")}
                 </Text>
                 {statusQuery.data ? (
                   <Text as="p" type="supporting">
-                    {statusQuery.data.configuredCount} provider
-                    {statusQuery.data.configuredCount === 1 ? "" : "s"}{" "}
-                    configured
+                    {t("{count} providers configured", {
+                      count: statusQuery.data.configuredCount,
+                    })}
                   </Text>
                 ) : null}
               </VStack>
@@ -1085,8 +1289,8 @@ function SettingsContent({
                     }
                   }}
                 >
-                  <Tab value="subscription" label="Subscription" />
-                  <Tab value="api_key" label="API Key" />
+                  <Tab value="subscription" label={t("Subscription")} />
+                  <Tab value="api_key" label={t("API Key")} />
                 </TabList>
                 {tab === "subscription" ? (
                   <VStack
@@ -1094,13 +1298,14 @@ function SettingsContent({
                     style={{ marginBlockStart: "var(--spacing-4)" }}
                   >
                     <Text as="p" type="supporting">
-                      Log in with a provider subscription via Pi OAuth
-                      (browser). Uses the same Pi <code>auth.json</code> as the
-                      local TUI.
+                      {t(
+                        "Log in with a provider subscription via Pi OAuth (browser). Uses the same Pi",
+                      )}{" "}
+                      <code>auth.json</code> {t("as the local TUI.")}
                     </Text>
                     {statusQuery.isLoading ? (
                       <Text as="p" type="supporting">
-                        Loading…
+                        {t("Loading…")}
                       </Text>
                     ) : (
                       subscriptionProviders.map((provider) => (
@@ -1118,19 +1323,19 @@ function SettingsContent({
                     style={{ marginBlockStart: "var(--spacing-4)" }}
                   >
                     <Text as="p" type="supporting">
-                      Paste an API key for a provider that accepts one.
+                      {t("Paste an API key for a provider that accepts one.")}
                     </Text>
                     <TextInput
-                      label="Filter providers"
+                      label={t("Filter providers")}
                       isLabelHidden
-                      placeholder="Filter providers"
+                      placeholder={t("Filter providers")}
                       value={apiKeyFilter}
                       onChange={setApiKeyFilter}
                       width="100%"
                     />
                     {statusQuery.isLoading ? (
                       <Text as="p" type="supporting">
-                        Loading…
+                        {t("Loading…")}
                       </Text>
                     ) : (
                       visibleApiKeyProviders.map((provider) => (
@@ -1145,6 +1350,10 @@ function SettingsContent({
                 )}
               </VStack>
 
+              <div style={{ marginBlockStart: "var(--spacing-6)" }}>
+                <CustomProvidersSection />
+              </div>
+
               {statusQuery.isError ? (
                 <Text
                   as="p"
@@ -1154,7 +1363,7 @@ function SettingsContent({
                 >
                   {statusQuery.error instanceof Error
                     ? statusQuery.error.message
-                    : "Could not load provider status."}
+                    : t("Could not load provider status.")}
                 </Text>
               ) : null}
             </VStack>
@@ -1177,6 +1386,11 @@ function SettingsContent({
           >
             <ChatsSettingsSection enabled={section === "chats"} />
           </VStack>
+          <VStack
+            style={{ display: section === "general" ? undefined : "none" }}
+          >
+            <GeneralSettingsSection />
+          </VStack>
           <VStack style={{ display: section === "changelog" ? undefined : "none" }}>
             <ChangelogSection />
           </VStack>
@@ -1190,6 +1404,7 @@ function SettingsContent({
 }
 
 const settingsSections = [
+  { id: "general", label: "General", icon: AnimatedSettings },
   { id: "providers", label: "Providers", icon: AnimatedKey },
   { id: "models", label: "Models", icon: AnimatedRobot },
   { id: "mcp", label: "MCP", icon: AnimatedPuzzle },
@@ -1199,6 +1414,7 @@ const settingsSections = [
 ] as const;
 
 export function SettingsDialog() {
+  const { t } = useTranslation();
   const { section, openSettings, closeSettings } = useSettingsDialog();
   const compact = useMediaQuery("(max-width: 640px)");
   const isOpen = section !== null;
@@ -1219,7 +1435,7 @@ export function SettingsDialog() {
 
   return (
     <Dialog
-      aria-label="Settings"
+      aria-label={t("Settings")}
       data-testid="settings-dialog"
       isOpen={isOpen}
       onOpenChange={(isOpen) => {

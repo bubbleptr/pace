@@ -11,6 +11,7 @@ export type ProjectExecutionTarget = {
 
 type GitProjectExecutionTarget = ProjectExecutionTarget & {
   repoRoot: string;
+  projectRelativePath?: string;
 };
 
 export type ExecutionCheckoutStrategy = "foreground-local" | "background-managed";
@@ -39,84 +40,104 @@ export type ExecutionCheckoutLifecycleEvent = {
   occurredAt: string;
 };
 
-function trimTrailingSlash(path: string) {
-  if (path === "/") {
-    return path;
-  }
+// Keep the input's Windows separator for native paths, but compare through a
+// slash-based representation and expose slash-separated relative paths.
+function isWindowsPath(path: string) {
+  return /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith("\\\\") || path.startsWith("//");
+}
 
-  return path.replace(/\/+$/, "");
+function slashPath(path: string) {
+  return isWindowsPath(path) ? path.replace(/\\/g, "/") : path;
+}
+
+function pathRoot(path: string) {
+  const drive = /^[a-zA-Z]:\//.exec(path);
+  if (drive) return drive[0];
+  const unc = /^\/\/([^/]+)\/([^/]+)(?:\/|$)/.exec(path);
+  if (unc) return `//${unc[1]}/${unc[2]}`;
+  return path.startsWith("/") ? "/" : "";
 }
 
 function normalizePath(path: string) {
-  const absolute = path.startsWith("/");
-  const parts = path.split("/").filter(Boolean);
+  const windows = isWindowsPath(path);
+  const separator = windows && path.includes("\\") ? "\\" : "/";
+  const candidate = slashPath(path);
+  const root = pathRoot(candidate);
   const normalizedParts: string[] = [];
 
-  for (const part of parts) {
-    if (part === ".") {
-      continue;
-    }
-
+  for (const part of candidate.slice(root.length).split("/")) {
+    if (!part || part === ".") continue;
     if (part === "..") {
       normalizedParts.pop();
-      continue;
+    } else {
+      normalizedParts.push(part);
     }
-
-    normalizedParts.push(part);
   }
 
-  const normalized = normalizedParts.join("/");
-
-  if (absolute) {
-    return `/${normalized}`;
-  }
-
-  return normalized || ".";
+  const suffix = normalizedParts.join("/");
+  const normalized = root
+    ? root + (suffix ? `${root.endsWith("/") ? "" : "/"}${suffix}` : "")
+    : suffix || ".";
+  return separator === "\\" ? normalized.replace(/\//g, "\\") : normalized;
 }
 
 function joinPaths(...parts: string[]) {
   const [first = "", ...rest] = parts;
-  const absolute = first.startsWith("/");
-  const joined = [first, ...rest]
-    .filter((part) => part.length > 0)
-    .join("/")
-    .replace(/\/+/g, "/");
-
-  return normalizePath(absolute && !joined.startsWith("/") ? `/${joined}` : joined);
+  const separator = isWindowsPath(first) && first.includes("\\") ? "\\" : "/";
+  const joined = [first, ...rest].filter(Boolean).reduce(
+    (path, part) => path ? `${path}${path.endsWith(separator) ? "" : separator}${part}` : part,
+    "",
+  );
+  return normalizePath(joined);
 }
 
 function parentPath(path: string) {
-  const normalized = trimTrailingSlash(normalizePath(path));
-  const index = normalized.lastIndexOf("/");
-
-  if (index <= 0) {
-    return "/";
-  }
-
-  return normalized.slice(0, index);
+  const normalized = normalizePath(path);
+  const slash = slashPath(normalized);
+  const root = pathRoot(slash);
+  if (slash === root) return normalized;
+  const index = slash.lastIndexOf("/");
+  const parent = index < root.length ? root : slash.slice(0, index);
+  return normalized.includes("\\") && isWindowsPath(normalized)
+    ? parent.replace(/\//g, "\\")
+    : parent || "/";
 }
 
 function basename(path: string) {
-  const normalized = trimTrailingSlash(normalizePath(path));
-  const index = normalized.lastIndexOf("/");
+  const normalized = slashPath(normalizePath(path));
+  if (normalized === "/") return "root";
+  if (/^[a-zA-Z]:\/$/.test(normalized)) return normalized[0];
+  return normalized.slice(normalized.lastIndexOf("/") + 1);
+}
 
-  return index === -1 ? normalized : normalized.slice(index + 1);
+// ASCII folding preserves string offsets; Unicode filesystem equivalence needs
+// a filesystem-aware check rather than JavaScript's expansive lowercasing.
+function windowsPathKey(path: string) {
+  return path.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
 
 function relativePathInside(parent: string, child: string) {
-  const normalizedParent = trimTrailingSlash(normalizePath(parent));
-  const normalizedChild = trimTrailingSlash(normalizePath(child));
-
-  if (normalizedChild === normalizedParent) {
-    return ".";
-  }
-
-  const prefix = `${normalizedParent}/`;
-
-  if (!normalizedChild.startsWith(prefix)) {
+  const normalizedParent = slashPath(normalizePath(parent));
+  const normalizedChild = slashPath(normalizePath(child));
+  const windows = isWindowsPath(normalizedParent);
+  const childWindows = isWindowsPath(normalizedChild);
+  const parentRoot = pathRoot(normalizedParent);
+  const childRoot = pathRoot(normalizedChild);
+  if (
+    windows !== childWindows ||
+    (windows ? windowsPathKey(parentRoot) !== windowsPathKey(childRoot) : parentRoot !== childRoot)
+  ) {
     throw new Error(`Project root must be inside repo root: ${normalizedChild}`);
   }
+  const parentKey = windows ? windowsPathKey(normalizedParent) : normalizedParent;
+  const childKey = windows ? windowsPathKey(normalizedChild) : normalizedChild;
 
+  if (childKey === parentKey) return ".";
+  const prefix = normalizedParent.endsWith("/") ? normalizedParent : `${normalizedParent}/`;
+  const prefixKey = windows ? windowsPathKey(prefix) : prefix;
+  if (!childKey.startsWith(prefixKey)) {
+    throw new Error(`Project root must be inside repo root: ${normalizedChild}`);
+  }
   return normalizedChild.slice(prefix.length);
 }
 
@@ -141,9 +162,9 @@ function localCheckout(input: {
   projectRelativePath: string;
   now: () => string;
 }): ExecutionCheckout {
-  const projectRoot = trimTrailingSlash(normalizePath(input.project.projectRoot));
+  const projectRoot = normalizePath(input.project.projectRoot);
   const repoRoot = input.project.repoRoot
-    ? trimTrailingSlash(normalizePath(input.project.repoRoot))
+    ? normalizePath(input.project.repoRoot)
     : null;
   const root = repoRoot ?? projectRoot;
 
@@ -172,17 +193,22 @@ async function isGitRepository(
     return true;
   }
 
-  try {
-    return await gitClient.isGitRepository(repoRoot);
-  } catch {
-    return false;
-  }
+  return gitClient.isGitRepository(repoRoot);
 }
 
 async function resolveGitProject(
   project: ProjectExecutionTarget,
   gitClient: ExecutionCheckoutGitClient | undefined,
-): Promise<GitProjectExecutionTarget | null> {
+): Promise<GitProjectExecutionTarget | { kind: "unsupported" } | null> {
+  if (gitClient?.resolveGitProject) {
+    const resolved = await gitClient.resolveGitProject({
+      repoRoot: project.repoRoot,
+      projectRoot: project.projectRoot,
+    });
+    if (resolved && "kind" in resolved) return resolved;
+    return resolved ? { ...project, ...resolved } : null;
+  }
+
   if (project.repoRoot) {
     const canUseRepoRoot = await isGitRepository(gitClient, project.repoRoot);
 
@@ -215,8 +241,8 @@ function managedCheckout(input: {
   projectRelativePath: string;
   now: () => string;
 }): ExecutionCheckout {
-  const repoRoot = trimTrailingSlash(normalizePath(input.project.repoRoot));
-  const projectRoot = trimTrailingSlash(normalizePath(input.project.projectRoot));
+  const repoRoot = normalizePath(input.project.repoRoot);
+  const projectRoot = normalizePath(input.project.projectRoot);
   const executionCheckoutRoot = joinPaths(input.worktreesRoot, sanitizeSessionId(input.sessionId));
 
   return {
@@ -244,20 +270,24 @@ export function createExecutionCheckoutManager(
       const now = input.now ?? (() => new Date().toISOString());
       const project = {
         ...input.project,
-        projectRoot: trimTrailingSlash(normalizePath(input.project.projectRoot)),
+        projectRoot: normalizePath(input.project.projectRoot),
         repoRoot: input.project.repoRoot
-          ? trimTrailingSlash(normalizePath(input.project.repoRoot))
+          ? normalizePath(input.project.repoRoot)
           : undefined,
       };
-      const gitProject = input.skipGit
+      const resolution = input.skipGit
         ? null
-        : await resolveGitProject(project, options.gitClient);
+        : await resolveGitProject(options.gitClient?.resolveGitProject ? input.project : project, options.gitClient);
+      if (resolution && "kind" in resolution && input.strategy === "background-managed") {
+        throw new Error("Upgrade the backend to support safe managed worktree creation.");
+      }
+      const gitProject = resolution && "kind" in resolution ? null : resolution;
       const checkoutProject = gitProject ?? {
         ...project,
         repoRoot: undefined,
       };
       const projectRelativePath = gitProject
-        ? relativePathInside(gitProject.repoRoot, gitProject.projectRoot)
+        ? gitProject.projectRelativePath ?? relativePathInside(gitProject.repoRoot, gitProject.projectRoot)
         : ".";
 
       if (input.strategy === "foreground-local") {
@@ -286,6 +316,7 @@ export function createExecutionCheckoutManager(
         repoRoot: gitProject.repoRoot,
         checkoutRoot: checkout.executionCheckoutRoot ?? checkout.root,
         sessionId: input.sessionId,
+        projectRelativePath,
         baseRef: input.baseRef,
       });
 

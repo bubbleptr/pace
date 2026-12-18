@@ -8,7 +8,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsDialog } from "@/pages/settings";
 import { AppFrame } from "@/widgets/app-frame";
 import {
@@ -16,6 +16,8 @@ import {
   saveVisibleModels,
 } from "@/entities/model/visible-models";
 import { resetUpdateStatusStore } from "@/entities/update/use-update-status";
+import { appearanceStorageKey } from "@/shared/theme";
+import { languageStorageKey } from "@/shared/i18n";
 import type { PaceRendererApi } from "@/shared/runtime";
 import type { UpdateStatus } from "@/shared/update-protocol";
 import type { ProviderConnectionTestResult } from "@pace/core";
@@ -989,5 +991,70 @@ describe("Settings dialog navigation", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
     expect(router.state.location.pathname).toBe("/usage");
+  });
+});
+
+describe("Settings — appearance", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(appearanceStorageKey);
+    window.localStorage.removeItem(languageStorageKey);
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(appearanceStorageKey);
+    window.localStorage.removeItem(languageStorageKey);
+  });
+
+  it("offers One Dark and One Dark Pro and applies the selection immediately", async () => {
+    const user = userEvent.setup();
+    renderSettings("/usage?settings=general");
+
+    const section = await screen.findByTestId("settings-appearance");
+    const picker = within(section).getByRole("radiogroup", { name: "Theme" });
+    expect(within(picker).getAllByRole("radio")).toHaveLength(6);
+
+    const oneDark = within(section).getByTestId("theme-option-one-dark");
+    const oneDarkPro = within(section).getByTestId("theme-option-one-dark-pro");
+    expect(oneDark.getAttribute("aria-checked")).toBe("false");
+
+    await user.click(oneDark);
+    expect(oneDark.getAttribute("aria-checked")).toBe("true");
+    expect(oneDarkPro.getAttribute("aria-checked")).toBe("false");
+    expect(JSON.parse(window.localStorage.getItem(appearanceStorageKey)!)).toEqual({
+      theme: "one-dark",
+      mode: "system",
+    });
+
+    // Dark palettes pin the color scheme, so the color-mode list is hidden.
+    expect(within(section).queryByText("Follow system")).toBeNull();
+    expect(
+      within(section).getByText("This theme always uses dark colors."),
+    ).toBeInTheDocument();
+
+    await user.click(within(section).getByTestId("theme-option-neutral"));
+    expect(
+      within(section).getByRole("radiogroup", { name: "Color mode" }),
+    ).toBeInTheDocument();
+    await user.click(within(section).getByRole("radio", { name: /Follow system/ }));
+    expect(JSON.parse(window.localStorage.getItem(appearanceStorageKey)!)).toEqual({
+      theme: "neutral",
+      mode: "system",
+    });
+  });
+
+  it("localizes the appearance labels when Chinese is selected", async () => {
+    window.localStorage.setItem(languageStorageKey, "zh-CN");
+    renderSettings("/usage?settings=general");
+
+    const section = await screen.findByTestId("settings-appearance");
+    expect(within(section).getByRole("heading", { name: "外观" })).toBeInTheDocument();
+    expect(within(section).getByRole("radiogroup", { name: "主题" })).toBeInTheDocument();
+    expect(
+      within(section).getByText("Atom 经典蓝灰底色与柔和的语法高亮。"),
+    ).toBeInTheDocument();
+    // Palette names stay in English — they are brand names.
+    expect(
+      within(section).getByTestId("theme-option-one-dark-pro"),
+    ).toHaveTextContent("One Dark Pro");
   });
 });

@@ -5,6 +5,7 @@ import { addResourceDiagnostics } from "./workspace/resource-diagnostics";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import type {
+  CustomProviderUpsertInput,
   ExecutionCheckoutGitClient,
   McpAddServerInput,
   McpExposure,
@@ -14,7 +15,7 @@ import type {
   SetResourceEnabledInput,
   RuntimeGatewayEventEnvelope,
 } from "@pace/core";
-import { sortPromptCommands } from "@pace/core";
+import { isCustomProviderApiFormat, sortPromptCommands } from "@pace/core";
 import * as piSdk from "@earendil-works/pi-coding-agent";
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import {
@@ -36,6 +37,10 @@ import {
   createProviderAuthService,
   type ProviderAuthService,
 } from "./workspace/provider-auth";
+import {
+  createCustomProvidersService,
+  type CustomProvidersService,
+} from "./workspace/custom-providers";
 import {
   createMcpServersService,
   type McpServersService,
@@ -147,6 +152,7 @@ export type BackendServiceOptions = {
   piSessionListAll?: () => Promise<PiSessionListItem[]>;
   environmentPreflight?: EnvironmentPreflightReader;
   providerAuth?: ProviderAuthService;
+  customProviders?: CustomProvidersService;
   mcpServers?: McpServersService;
   modelCatalog?: ModelCatalog;
   terminalManager?: TerminalManager;
@@ -244,6 +250,8 @@ export function createBackendService(options: BackendServiceOptions = {}): Backe
       agentDir,
       runtime: getModelRuntime,
     });
+  const customProviders =
+    options.customProviders ?? createCustomProvidersService({ agentDir });
   const mcpServers = options.mcpServers ?? createMcpServersService({ agentDir });
   const piSessionListAll =
     options.piSessionListAll ??
@@ -411,6 +419,7 @@ export function createBackendService(options: BackendServiceOptions = {}): Backe
             staticPromptCommands,
             environmentPreflight,
             providerAuth,
+            customProviders,
             mcpServers,
             piSessionListAll,
             runtimeGateway,
@@ -454,6 +463,7 @@ async function dispatchRequest(input: {
   staticPromptCommands: StaticPromptCommandsResolver;
   environmentPreflight: EnvironmentPreflightReader;
   providerAuth: ProviderAuthService;
+  customProviders: CustomProvidersService;
   mcpServers: McpServersService;
   piSessionListAll: () => Promise<PiSessionListItem[]>;
   runtimeGateway: RuntimeGatewayService;
@@ -641,6 +651,22 @@ async function dispatchRequest(input: {
         requiredString(params.providerId, "providerId") as ProviderAuthId,
         optionalString(params.modelId),
       );
+    case "list_custom_providers":
+      return input.customProviders.list();
+    case "upsert_custom_provider": {
+      const report = await input.customProviders.upsert(
+        parseCustomProviderInput(params.input),
+      );
+      await input.modelCatalog.onCredentialChanged();
+      return report;
+    }
+    case "remove_custom_provider": {
+      const report = await input.customProviders.remove(
+        requiredString(params.providerId, "providerId"),
+      );
+      await input.modelCatalog.onCredentialChanged();
+      return report;
+    }
     case "get_mcp_config":
       return input.mcpServers.getConfig();
     case "probe_mcp_servers":
@@ -682,6 +708,15 @@ async function dispatchRequest(input: {
       );
       return Object.fromEntries(roots.map((root, index) => [root, exists[index]]));
     }
+    case "resolve_git_project": {
+      if (!input.gitClient.resolveGitProject) {
+        throw new Error("Git project resolution is not available");
+      }
+      return input.gitClient.resolveGitProject({
+        projectRoot: requiredString(params.projectRoot, "projectRoot"),
+        repoRoot: params.repoRoot === undefined ? undefined : requiredString(params.repoRoot, "repoRoot"),
+      });
+    }
     case "is_git_repository":
       return input.gitClient.isGitRepository(requiredString(params.repoRoot, "repoRoot"));
     case "add_detached_worktree":
@@ -689,6 +724,7 @@ async function dispatchRequest(input: {
         repoRoot: string;
         checkoutRoot: string;
         sessionId: string;
+        projectRelativePath?: string;
         baseRef?: string;
       });
       return null;
@@ -1164,6 +1200,45 @@ function mcpAddServerInput(value: unknown): McpAddServerInput {
   }
 
   throw new Error('input.kind must be "stdio" or "http"');
+}
+
+function parseCustomProviderInput(value: unknown): CustomProviderUpsertInput {
+  const input = requiredRecord(value, "input");
+  const apiFormat = input.apiFormat;
+  if (!isCustomProviderApiFormat(apiFormat)) {
+    throw new Error("Unsupported API format.");
+  }
+  const rawModels = input.models;
+  if (!Array.isArray(rawModels)) {
+    throw new Error("models must be an array.");
+  }
+  const models = rawModels.map((entry) => {
+    const model = requiredRecord(entry, "model");
+    const result: {
+      id: string;
+      name?: string;
+      contextWindow?: number;
+      maxTokens?: number;
+      reasoning?: boolean;
+    } = { id: requiredString(model.id, "model.id") };
+    const name = optionalString(model.name);
+    if (name) result.name = name;
+    if (typeof model.contextWindow === "number") result.contextWindow = model.contextWindow;
+    if (typeof model.maxTokens === "number") result.maxTokens = model.maxTokens;
+    if (typeof model.reasoning === "boolean") result.reasoning = model.reasoning;
+    return result;
+  });
+  return {
+    id: requiredString(input.id, "id"),
+    name: requiredString(input.name, "name"),
+    baseUrl: requiredString(input.baseUrl, "baseUrl"),
+    apiFormat,
+    apiKey: typeof input.apiKey === "string" ? input.apiKey : "",
+    models,
+    ...(optionalString(input.previousId)
+      ? { previousId: optionalString(input.previousId) }
+      : {}),
+  };
 }
 
 function optionalString(value: unknown) {

@@ -36,9 +36,11 @@ artifactName: ${productName}-${version}-${arch}.${ext}
 
 # Generates latest-mac.yml / app-update.yml for electron-updater.
 # CI and local scripts still pass --publish never; uploads stay in publish-release.sh.
+# The updater feed points at the fork, so in-app update checks look for releases
+# on tiantangliwai/pace instead of the upstream repository.
 publish:
   provider: github
-  owner: BubblePtr
+  owner: tiantangliwai
   repo: pace
 
 mac:
@@ -79,6 +81,29 @@ appImage:
   artifactName: ${productName}-${version}-x64.${ext}
 deb:
   artifactName: ${productName}-${version}-x64.${ext}
+
+# Windows is not an officially published target upstream, but the Electron
+# shell and backend already carry win32 branches. Keep signing off so an
+# unsigned local build can be produced without an Authenticode certificate.
+win:
+  forceCodeSigning: false
+  # electron-builder converts a >=256px PNG to the multi-resolution ICO.
+  icon: build/icon-512.png
+  executableName: Pace
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  artifactName: ${productName}-${version}-win-x64.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  installerLanguages:
+    - zh_CN
+    - en_US
+  language: "2052"
 
 linux:
   # Global forceCodeSigning stays on for macOS. Linux has no signing identity

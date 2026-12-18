@@ -50,6 +50,18 @@ export {
   type ProviderFailureKind,
 } from "./provider-auth";
 
+export {
+  CUSTOM_PROVIDER_API_FORMATS,
+  customProviderKeyHint,
+  isCustomProviderApiFormat,
+  type CustomProviderApiFormat,
+  type CustomProviderConfig,
+  type CustomProviderListItem,
+  type CustomProviderModel,
+  type CustomProviderReport,
+  type CustomProviderUpsertInput,
+} from "./custom-providers";
+
 export type { ExecutionCheckoutGitClient } from "./checkout";
 
 export type {

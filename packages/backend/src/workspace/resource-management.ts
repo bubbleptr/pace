@@ -1,6 +1,6 @@
 import { copyFile, cp, mkdir, lstat, readdir, realpath, rm } from "node:fs/promises";
 import { constants } from "node:fs";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type {
   AddLocalResourceInput,
@@ -164,7 +164,10 @@ async function assertNoLinks(path: string): Promise<void> {
 async function localRoot(dir: string, folder: string) {
   const root = resolve(dir, folder);
   await mkdir(root, { recursive: true });
-  if ((await lstat(root)).isSymbolicLink() || await realpath(root) !== resolve(await realpath(dir), folder)) {
+  const actual = await realpath(root);
+  const expected = resolve(await realpath(dir), folder);
+  const canonical = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
+  if ((await lstat(root)).isSymbolicLink() || canonical(actual) !== canonical(expected)) {
     throw new Error("Linked resource directories are not supported");
   }
   return root;
@@ -176,7 +179,21 @@ export async function addLocalResource(dir: string, input: AddLocalResourceInput
   await assertNoLinks(source);
   const root = await localRoot(dir, localFolders[kind]);
   const target = resolve(root, basename(source));
-  if (source === target || (kind === "skill" && relative(source, target).split(/[\\/]/)[0] !== "..")) throw new Error("Resource is already in its destination");
+  // Resolve aliases before checking both containment directions.
+  const realSource = await realpath(source);
+  const existing = await lstat(target).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  });
+  if (existing?.isSymbolicLink()) throw new Error("Linked resources are not supported");
+  const realTarget = existing ? await realpath(target) : resolve(await realpath(root), basename(source));
+  const contains = (parent: string, child: string) => {
+    const path = relative(parent, child);
+    return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
+  };
+  if (contains(realSource, realTarget) || contains(realTarget, realSource)) {
+    throw new Error("Source and destination resources overlap");
+  }
   const result = { path: target, kind, conflict: false };
   try {
     if (kind === "skill") {

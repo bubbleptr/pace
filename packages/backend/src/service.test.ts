@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackendService } from "./service";
+import { createExecutionCheckoutManager } from "@/entities/checkout/execution-checkout";
+import { createInvokeExecutionCheckoutGitClient } from "@/entities/checkout/execution-checkout-client";
 import {
   createInMemorySessionEventJournal,
   resolveDataDir,
@@ -597,6 +599,65 @@ describe("backend service", () => {
         params: { sessionId: "session-files-search", projectRoot: root, query: "index" },
       }),
     ).resolves.toMatchObject({ id: "req-search-both", error: expect.stringContaining("sessionId") });
+  });
+
+  it("rejects managed sessions with a legacy custom Git client through the backend service", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "pace-legacy-git-"));
+    const service = createBackendService({
+      agentDir: temp,
+      dataDir: temp,
+      sessionProjectionStore: createInMemorySessionProjectionStore(),
+      gitClient: {
+        isGitRepository: async () => true,
+        addDetachedWorktree: async () => { throw new Error("must not create a worktree"); },
+      },
+    });
+    try {
+      const invoke = async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+        const response = await service.handleRequest({ id: "legacy", method: command, params: args });
+        if (response.error) throw new Error(response.error);
+        return response.result as T;
+      };
+      const manager = createExecutionCheckoutManager({ gitClient: createInvokeExecutionCheckoutGitClient({ invoke }) });
+      const project = { id: "legacy", projectRoot: temp };
+      await expect(manager.prepareCheckout({
+        sessionId: "legacy", strategy: "background-managed", project, baseRef: "main",
+      })).rejects.toThrow(/upgrade.*backend/i);
+      await expect(manager.prepareCheckout({
+        sessionId: "legacy", strategy: "foreground-local", project,
+      })).resolves.toMatchObject({ mode: "foreground-local", runtimeCwd: temp });
+    } finally {
+      await service.dispose();
+      await rm(temp, { force: true, recursive: true });
+    }
+  });
+
+  it("routes Git project resolution and rejects missing project roots", async () => {
+    const service = createBackendService({
+      agentDir: fixtureAgentDir(),
+      gitClient: {
+        isGitRepository: async () => true,
+        addDetachedWorktree: async () => {},
+        resolveGitProject: async ({ repoRoot, projectRoot }) => ({
+          repoRoot: repoRoot ?? "/repo",
+          projectRoot,
+          projectRelativePath: "packages/web",
+        }),
+      },
+    });
+    await expect(service.handleRequest({
+      id: "resolve-git",
+      method: "resolve_git_project",
+      params: { repoRoot: "/repo", projectRoot: "/repo/packages/web" },
+    })).resolves.toEqual({
+      id: "resolve-git",
+      result: { repoRoot: "/repo", projectRoot: "/repo/packages/web", projectRelativePath: "packages/web" },
+    });
+    await expect(service.handleRequest({
+      id: "resolve-invalid",
+      method: "resolve_git_project",
+      params: {},
+    })).resolves.toMatchObject({ id: "resolve-invalid", error: expect.stringContaining("projectRoot") });
   });
 
   it("handles query commands through request/response envelopes", async () => {

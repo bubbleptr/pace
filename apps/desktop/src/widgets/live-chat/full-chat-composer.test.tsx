@@ -330,7 +330,7 @@ describe("FullChatComposer slash commands", () => {
     render(<FullChatComposer projection={liveProjection()} onPromptSubmit={onPromptSubmit} />);
     const input = await findPromptInput();
 
-    typeAtCaret(input, "/");
+    typeAtCaret(input, "@");
     await user.click(await screen.findByRole("option", { name: /review-pr/ }));
     await waitFor(() => expect(promptValue(input)).toBe("/skill:review-pr\u00A0"));
 
@@ -354,8 +354,8 @@ describe("FullChatComposer slash commands", () => {
     );
     const input = await findPromptInput();
 
-    // Slash completion keeps skills and prompts but drops extensions.
-    typeAtCaret(input, "/");
+    // @ completion keeps skills and prompts but drops extensions.
+    typeAtCaret(input, "@");
     await screen.findByRole("option", { name: /review-pr/ });
     expect(screen.queryByRole("option", { name: /deploy/ })).not.toBeInTheDocument();
     fireEvent.keyDown(input, { key: "Escape" });
@@ -464,7 +464,7 @@ describe("FullChatComposer slash commands", () => {
     const input = await findPromptInput();
     await waitFor(() => expect(store?.get("session-cmds")).toBeTruthy());
 
-    typeAtCaret(input, "/");
+    typeAtCaret(input, "@");
     await screen.findByRole("option", { name: /review-pr/ });
     expect(screen.queryByRole("option", { name: /deploy/ })).not.toBeInTheDocument();
 
@@ -484,7 +484,7 @@ describe("FullChatComposer slash commands", () => {
       });
     });
 
-    // The already-open slash menu picks up the refetched catalog.
+    // The already-open @ menu picks up the refetched catalog.
     expect(await screen.findByRole("option", { name: /deploy/ })).toBeInTheDocument();
     expect(promptCommandCalls).toBeGreaterThan(callsBeforeRun);
   });

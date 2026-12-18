@@ -78,7 +78,54 @@ function collectEvents(manager: { onEvent: (listener: (event: TerminalManagerEve
 }
 
 describe("terminal manager", () => {
-  it("creates terminals with term- ids and spawns a login shell with cwd and TERM env", async () => {
+  it.each([
+    { platform: "darwin", env: {}, file: "/bin/zsh", args: ["-l"] },
+    { platform: "linux", env: { SHELL: "/usr/bin/fish" }, file: "/usr/bin/fish", args: ["-l"] },
+    { platform: "win32", env: { ComSpec: "C:\\Windows Folder\\System32\\cmd.exe" }, file: "C:\\Windows Folder\\System32\\cmd.exe", args: [] },
+    { platform: "win32", env: { SHELL: "/bin/bash", COMSPEC: "C:\\Windows\\System32\\cmd.exe" }, file: "C:\\Windows\\System32\\cmd.exe", args: [] },
+    { platform: "win32", env: { SHELL: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", ComSpec: "cmd.exe" }, file: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", args: [] },
+    { platform: "win32", env: { SHELL: "C:\\Program Files\\Git\\bin\\bash.exe" }, file: "C:\\Program Files\\Git\\bin\\bash.exe", args: ["-l"] },
+    { platform: "win32", env: { SHELL: "pwsh", ComSpec: "cmd.exe" }, file: "pwsh.exe", args: [] },
+    { platform: "win32", env: { SHELL: "bash", ComSpec: "cmd.exe" }, file: "bash.exe", args: ["-l"] },
+    { platform: "win32", env: { SHELL: "ZSH", ComSpec: "cmd.exe" }, file: "ZSH.exe", args: ["-l"] },
+    { platform: "win32", env: { SHELL: "cmd" }, file: "cmd.exe", args: [] },
+    { platform: "win32", env: { SHELL: "custom.exe" }, file: "custom.exe", args: [] },
+    { platform: "win32", env: { SHELL: "", comspec: "cmd.exe" }, file: "cmd.exe", args: [] },
+    { platform: "win32", env: { SystemRoot: "C:\\Windows Folder" }, file: "C:\\Windows Folder\\System32\\cmd.exe", args: [] },
+    { platform: "win32", env: {}, file: "cmd.exe", args: [] },
+  ])("chooses $file for $platform with matching arguments", async ({ platform, env, file, args }) => {
+    const realProcess = process;
+    vi.stubGlobal("process", new Proxy(realProcess, {
+      get(target, key, receiver) {
+        if (key === "platform") return platform;
+        if (key === "env") return env;
+        // These fake managers are disposed within the test; do not accumulate
+        // real process exit listeners across the platform matrix.
+        if (key === "once") return () => target;
+        return Reflect.get(target, key, receiver);
+      },
+    }));
+    try {
+      const { spawnPty, calls } = createFakeSpawnPty();
+      const manager = createTerminalManager({ spawnPty });
+      await manager.create({ sessionId: "s", piSessionId: "p", cwd: "C:\\project space", cols: 80, rows: 24 });
+      expect(calls[0]).toMatchObject({ file, args, cwd: "C:\\project space" });
+      expect(calls[0]?.env).toMatchObject(env);
+      manager.disposeAll();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("propagates a shell spawn failure and does not register a terminal", async () => {
+    const spawnPty: SpawnPty = () => { throw new Error("shell unavailable"); };
+    const manager = createTerminalManager({ spawnPty });
+    await expect(manager.create({ sessionId: "s", piSessionId: "p", cwd: ".", cols: 80, rows: 24 })).rejects.toThrow("shell unavailable");
+    expect(manager.list("s")).toEqual([]);
+    manager.disposeAll();
+  });
+
+  it("creates terminals with term- ids and spawns with cwd and TERM env", async () => {
     const { spawnPty, calls } = createFakeSpawnPty();
     const manager = createTerminalManager({ spawnPty });
 
@@ -98,8 +145,6 @@ describe("terminal manager", () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
-      file: process.env.SHELL ?? "/bin/zsh",
-      args: ["-l"],
       cwd: "/checkout/project",
       cols: 120,
       rows: 40,

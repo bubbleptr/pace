@@ -220,7 +220,7 @@ export function PackageManagement({ inventory, children }: { inventory: ConfigIn
     setPending(true); setError(""); setMessage(""); setProgress([]);
     try {
       if (command === "select_local_resource") {
-        const path = await invoke<string | null>(command);
+        const path = await invoke<string | null>(command, args);
         if (!path) return false;
         const imported = await invoke<AddLocalResourceResult>("add_local_resource", { path });
         if (imported.conflict) {
@@ -236,8 +236,11 @@ export function PackageManagement({ inventory, children }: { inventory: ConfigIn
       }
       setMessage(command === "reveal_project_in_finder" ? revealedInFileManagerMessage() : nextSessionCopy);
       return true;
-    } catch (error) { setError(error instanceof Error ? error.message : String(error)); return false; }
-    finally { busy.current = false; setPending(false); }
+    } catch (error) {
+      setMessage(""); setProgress([]);
+      setError(error instanceof Error ? error.message : String(error));
+      return false;
+    } finally { busy.current = false; setPending(false); }
   };
   return <ActionsContext.Provider value={{ pending, updates: updates.data?.updates ?? [], updatesLoading: updates.isPending, updatesError: updates.isError ? updates.error.message : null, refreshUpdates: () => void updates.refetch(), packages: inventory.packages, openInstall: () => { setError(""); setInstallOpen(true); }, error, message, progress, dismissFeedback: () => { setError(""); setMessage(""); setProgress([]); }, run }}><VStack gap={3}>
     {children}

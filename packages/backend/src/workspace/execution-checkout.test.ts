@@ -1,9 +1,10 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { mkdtempSync } from "node:fs";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtempSync, promises as nodeFs } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createNodeExecutionCheckoutGitClient } from "./execution-checkout";
 
 function git(cwd: string, args: string[]) {
@@ -38,6 +39,32 @@ async function createRepo() {
 }
 
 describe("backend execution checkout git client", () => {
+  it.skipIf(process.platform === "win32")("preserves a trailing newline in the Git repository directory name", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "pig-git-newline-"));
+    try {
+      const repoRoot = join(tempDir, "repo\n");
+      const projectRoot = join(repoRoot, "web");
+      await mkdir(projectRoot, { recursive: true });
+      git(repoRoot, ["init"]);
+      await expect(createNodeExecutionCheckoutGitClient().resolveGitProject?.({ projectRoot })).resolves.toEqual({
+        repoRoot: await realpath(repoRoot), projectRoot: await realpath(projectRoot), projectRelativePath: "web",
+      });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  }, 15000);
+
+  it("distinguishes an inaccessible project from an existing non-Git directory", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "pig-git-resolution-"));
+    try {
+      const client = createNodeExecutionCheckoutGitClient();
+      await expect(client.resolveGitProject?.({ projectRoot: tempDir })).resolves.toBeNull();
+      await expect(client.resolveGitProject?.({ projectRoot: join(tempDir, "missing") })).rejects.toThrow();
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("detects Git repositories and creates detached worktrees", async () => {
     const { tempDir, repoRoot } = await createRepo();
     const checkoutRoot = join(tempDir, "pig-worktrees", "session-1");
@@ -57,7 +84,7 @@ describe("backend execution checkout git client", () => {
       encoding: "utf8",
     });
 
-    expect(worktrees).toContain(checkoutRoot);
+    expect(worktrees).toContain(checkoutRoot.replace(/\\/g, "/"));
     expect(execFileSync("git", ["-C", checkoutRoot, "status", "--short"], {
       encoding: "utf8",
     })).toBe("");
@@ -97,6 +124,100 @@ describe("backend execution checkout git client", () => {
       }).trim(),
     ).toBe("main");
   });
+
+  it("refuses an existing empty checkout directory without modifying it", async () => {
+    const { tempDir, repoRoot } = await createRepo();
+    try {
+      const checkoutRoot = join(tempDir, "existing-empty");
+      await mkdir(checkoutRoot);
+      await expect(createNodeExecutionCheckoutGitClient().addDetachedWorktree({
+        repoRoot, checkoutRoot, sessionId: "session-1",
+      })).rejects.toThrow(/exist/i);
+      expect(await nodeFs.readdir(checkoutRoot)).toEqual([]);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  }, 30000);
+
+  it("retains existing data when a checkout path is already occupied", async () => {
+    const { tempDir, repoRoot } = await createRepo();
+    try {
+      const checkoutRoot = join(tempDir, "occupied");
+      await mkdir(checkoutRoot);
+      const sentinel = join(checkoutRoot, "user-data.txt");
+      await writeFile(sentinel, "keep this\n");
+
+      await expect(createNodeExecutionCheckoutGitClient().addDetachedWorktree({
+        repoRoot, checkoutRoot, sessionId: "session-1",
+      })).rejects.toThrow("git worktree add failed");
+      expect(await readFile(sentinel, "utf8")).toBe("keep this\n");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["branch", "HEAD"] as const)(
+    "uses the validated commit when %s moves before worktree creation",
+    async (refKind) => {
+      const { tempDir, repoRoot } = await createRepo();
+      let restoreMkdir: (() => void) | undefined;
+      try {
+        const projectRoot = join(repoRoot, "project");
+        await mkdir(projectRoot);
+        await writeFile(join(projectRoot, "version.txt"), "validated\n");
+        git(repoRoot, ["add", "."]);
+        git(repoRoot, ["commit", "-m", "validated project"]);
+        const validatedCommit = revParse(repoRoot, "HEAD");
+        git(repoRoot, ["branch", "selected", validatedCommit]);
+        await writeFile(join(projectRoot, "version.txt"), "moved\n");
+        git(repoRoot, ["add", "."]);
+        git(repoRoot, ["commit", "-m", "changed project"]);
+        const movedCommit = revParse(repoRoot, "HEAD");
+        if (refKind === "HEAD") git(repoRoot, ["checkout", "--detach", validatedCommit]);
+
+        const checkoutRoot = join(tempDir, "pig-worktrees", "session-1");
+        let switched = false;
+        // This mkdir is the first operation after tree validation. Switch the
+        // fixture ref synchronously before worktree add can start.
+        const originalMkdir = nodeFs.mkdir;
+        const spy = vi.spyOn(nodeFs, "mkdir").mockImplementation(async (...args) => {
+          const result = await originalMkdir(...args);
+          if (String(args[0]) === join(tempDir, "pig-worktrees")) {
+            switched = true;
+            if (refKind === "branch") {
+              git(repoRoot, ["update-ref", "refs/heads/selected", movedCommit]);
+            } else {
+              git(repoRoot, ["checkout", "--detach", movedCommit]);
+            }
+          }
+          return result;
+        });
+        syncBuiltinESMExports();
+        restoreMkdir = () => {
+          spy.mockRestore();
+          syncBuiltinESMExports();
+        };
+
+        // Reload after installing the spy so the module captures the intercepted mkdir.
+        vi.resetModules();
+        const { createNodeExecutionCheckoutGitClient: createClient } = await import("./execution-checkout");
+        await createClient().addDetachedWorktree({
+          repoRoot,
+          checkoutRoot,
+          sessionId: "session-1",
+          projectRelativePath: "project",
+          ...(refKind === "branch" ? { baseRef: "selected" } : {}),
+        });
+
+        expect(switched).toBe(true);
+        expect(revParse(checkoutRoot, "HEAD")).toBe(validatedCommit);
+      } finally {
+        restoreMkdir?.();
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    },
+    15000,
+  );
 
   // The draft lists remote-only branches by their short name, which git
   // itself cannot resolve under --detach.

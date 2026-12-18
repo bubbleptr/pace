@@ -234,7 +234,7 @@ export type SetResourceEnabledInput = {
 };
 
 export type PackageProgressEvent = {
-  type: "start" | "progress" | "complete" | "error";
+  type: "start" | "progress" | "complete" | "error" | "result";
   action: "install" | "remove" | "update" | "clone" | "pull";
   source: string;
   message?: string;

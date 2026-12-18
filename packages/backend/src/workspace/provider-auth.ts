@@ -5,7 +5,7 @@
 
 import { join } from "node:path";
 import { ModelRuntime, SettingsManager, readStoredCredential } from "@earendil-works/pi-coding-agent";
-import { openUrlInBrowser } from "./open-url";
+import { oauthBrowserUnavailableReason, openUrlInBrowser } from "./open-url";
 import { readSettingsPreferredModel } from "./pi-settings";
 import {
   PROVIDER_DISPLAY_OVERRIDES,
@@ -347,6 +347,10 @@ export function createProviderAuthService(
     },
 
     async loginOAuth(providerId) {
+      // A callback's safety cannot be established from its function type, so
+      // fail closed even for injected openers until a safe bridge is available.
+      const unavailable = oauthBrowserUnavailableReason();
+      if (unavailable) throw new Error(unavailable);
       const runtime = await getRuntime();
       const provider = findRuntimeProvider(runtime, providerId);
 

@@ -120,7 +120,22 @@ describe("installAppMenu", () => {
     ).toEqual(expect.objectContaining({ label: "Check for Updates…", enabled: true }));
   });
 
-  it("does not touch Menu off darwin", () => {
+  it("clears Electron's default File/Edit/View/Window menu off darwin", () => {
+    const menu = createFakeMenu();
+
+    installAppMenu({
+      platform: "win32",
+      updater: createFakeUpdater("idle"),
+      navigateToSettings: vi.fn(),
+      menu,
+    });
+
+    expect(menu.buildFromTemplate).not.toHaveBeenCalled();
+    expect(menu.setApplicationMenu).toHaveBeenCalledOnce();
+    expect(menu.setApplicationMenu).toHaveBeenCalledWith(null);
+  });
+
+  it("also clears it on linux", () => {
     const menu = createFakeMenu();
 
     installAppMenu({
@@ -130,8 +145,7 @@ describe("installAppMenu", () => {
       menu,
     });
 
-    expect(menu.buildFromTemplate).not.toHaveBeenCalled();
-    expect(menu.setApplicationMenu).not.toHaveBeenCalled();
+    expect(menu.setApplicationMenu).toHaveBeenCalledWith(null);
   });
 });
 

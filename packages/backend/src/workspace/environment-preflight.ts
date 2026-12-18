@@ -37,7 +37,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 async function defaultWhich(command: string, env: NodeJS.ProcessEnv) {
-  const pathValue = env.PATH ?? "";
+  const pathValue = env.PATH ?? (process.platform === "win32" ? env.Path : undefined) ?? "";
   const extensions =
     process.platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
 

@@ -13,6 +13,14 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// The Windows packaging entry point specifies its target explicitly. Check the
+// actual staging process too, in case it runs under a different Node binary.
+if (process.argv.slice(2).includes("--target=win32-x64") &&
+    (process.platform !== "win32" || process.arch !== "x64")) {
+  console.error(`[stage-node-pty] Windows x64 packaging requires win32/x64 (received ${process.platform}/${process.arch}).`);
+  process.exit(1);
+}
+
 const desktopDirectory = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -21,11 +29,15 @@ const desktopDirectory = join(
 );
 const requireFromDesktop = createRequire(join(desktopDirectory, "package.json"));
 
+// Node returns backslash-separated paths from require.resolve on Windows;
+// normalize to the slash form the suffix patterns below expect.
+const normalizePath = (path) => path.replace(/\\/g, "/");
+
 // Resolve the entry point (not package.json — exports maps hide it) and take
 // its directory: <pkg>/index.js or <pkg>/lib/index.js → <pkg>. require.resolve
 // dereferences bun's store symlinks, so the result is always the real dir.
 function packageDirectoryOf(requireFrom, name) {
-  const entry = requireFrom.resolve(name);
+  const entry = normalizePath(requireFrom.resolve(name));
 
   return entry.replace(/\/lib\/index\.js$/, "").replace(/\/index\.js$/, "");
 }
@@ -82,7 +94,7 @@ const packages = [
 for (const [name, packageDirectory] of packages) {
   const target = join(desktopDirectory, "node_modules", ...name.split("/"));
 
-  if (packageDirectory === target) {
+  if (normalizePath(packageDirectory) === normalizePath(target)) {
     // Already staged by a previous run; leave it untouched.
     console.log(`[stage-node-pty] ${name} already staged`);
     continue;

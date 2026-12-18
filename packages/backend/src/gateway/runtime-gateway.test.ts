@@ -11,7 +11,7 @@ import {
 import { createFileSessionEventJournal, createInMemorySessionEventJournal } from "../persistence/session-event-journal";
 import { createInMemorySessionProjectionStore } from "../persistence/session-projection-store";
 import { createPiSdkDriver } from "../drivers/pi-sdk-driver";
-import { createPublicPiSdkRuntimeFactory, createPublicPiSdkRuntimeResumer } from "../drivers/pi-sdk-runtime-adapter";
+import { createPublicPiSdkRuntimeFactory, createPublicPiSdkRuntimeForker, createPublicPiSdkRuntimeResumer } from "../drivers/pi-sdk-runtime-adapter";
 import { createRuntimeGatewayClient } from "@/entities/runtime/runtime-gateway-client";
 import { createSessionFromDraft } from "@/entities/session/session-creation";
 import { createSessionProjectionsStore } from "@/entities/session/session-projections-store";
@@ -228,6 +228,79 @@ function deferred() {
   const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+it("resumes above journal run and synthetic-user high waters even after context compaction", async () => {
+  const piSessionId = "pi-compacted";
+  const journal = createInMemorySessionEventJournal();
+  const events = [
+    { type: "run", runId: `${piSessionId}:run-7`, phase: "end", trigger: "prompt", outcome: "completed", origin: "sdk", surface: "hidden" },
+    { kind: "message", role: "user", body: "prior", messageId: `pi-sdk:${piSessionId}:user:11` },
+  ];
+  events.forEach((payload, index) => journal.append({
+    id: `history-${index}`, seq: index + 1, sessionId: "app-compacted", piSessionId,
+    type: "history", ts: "2026-07-02T10:00:00.000Z", payload,
+  }));
+  let listener: ((event: unknown) => void) | undefined;
+  const sessionManager = { getCwd: () => "/repo" };
+  const session = {
+    sessionId: piSessionId, isStreaming: false, messages: [{ role: "user", content: "retained" }],
+    sessionManager,
+    prompt: async () => { listener?.({ type: "agent_start" }); },
+    abort: async () => {}, dispose: () => {},
+    subscribe: (callback: (event: unknown) => void) => { listener = callback; return () => {}; },
+  };
+  const runtimeResumer = createPublicPiSdkRuntimeResumer({ sdk: {
+    SessionManager: { open: () => sessionManager }, createAgentSession: async () => ({ session }),
+  } });
+  const service = createRuntimeGatewayService({ driver: createPiSdkDriver({ runtimeResumer }), journal });
+  const emitted: RuntimeGatewayDriverEvent[] = [];
+  service.onEvent(({ event }) => emitted.push(event));
+  const resumed = await service.handleRequest({ id: "resume", method: "resume_session", params: {
+    sessionId: "app-compacted", projectId: "project", piSessionId, sessionFile: "synthetic.jsonl", cwd: "/repo",
+  } });
+  expect(resumed.error).toBeUndefined();
+  const response = await service.handleRequest({ id: "prompt", method: "send_prompt", params: { piSessionId, prompt: "new" } });
+  expect(response.error).toBeUndefined();
+  expect.soft(emitted.find(event => event.payload.type === "run")?.payload.runId).toBe(`${piSessionId}:run-8`);
+  expect.soft((response.result as { payload: { messageId: string } }).payload.messageId).toBe(`pi-sdk:${piSessionId}:user:12`);
+});
+
+it("seeds fork identities from copied history only, before the runtime starts", async () => {
+  const source = "pi-source";
+  const target = "pi-fork";
+  const journal = createInMemorySessionEventJournal();
+  const payloads = [
+    { type: "run", runId: `${source}:run-7`, phase: "end", trigger: "prompt", outcome: "completed", origin: "sdk", surface: "hidden" },
+    { kind: "message", role: "user", body: "before", messageId: `pi-sdk:${source}:user:11`, piEntryId: "before" },
+    { kind: "message", role: "user", body: "fork here", messageId: `pi-sdk:${source}:user:12`, piEntryId: "fork-point" },
+    { type: "run", runId: `${source}:run-99`, phase: "end", trigger: "prompt", outcome: "completed", origin: "sdk", surface: "hidden" },
+  ];
+  payloads.forEach((payload, index) => journal.append({ id: `source-${index}`, seq: index + 1,
+    sessionId: "app-source", piSessionId: source, type: "history", ts: "2026-07-02T10:00:00.000Z", payload }));
+  let listener: ((event: unknown) => void) | undefined;
+  const sessionManager = {
+    getCwd: () => "/repo", getEntry: () => ({ type: "message", parentId: "parent", message: { role: "user", content: "fork here" } }),
+    createBranchedSession: () => "synthetic-fork.jsonl",
+  };
+  const session = { sessionId: target, isStreaming: false, messages: [], sessionManager,
+    prompt: async () => { listener?.({ type: "agent_start" }); }, abort: async () => {}, dispose: () => {},
+    subscribe: (callback: (event: unknown) => void) => { listener = callback; return () => {}; },
+  };
+  const runtimeForker = createPublicPiSdkRuntimeForker({ sdk: {
+    SessionManager: { open: () => sessionManager }, createAgentSession: async () => ({ session }),
+  } });
+  const service = createRuntimeGatewayService({ driver: createPiSdkDriver({ runtimeForker }), journal });
+  const emitted: RuntimeGatewayDriverEvent[] = [];
+  service.onEvent(({ event }) => emitted.push(event));
+  const fork = await service.handleRequest({ id: "fork", method: "fork_session", params: {
+    sessionId: "app-fork", projectId: "project", sourcePiSessionId: source, sourceSessionFile: "synthetic.jsonl", piEntryId: "fork-point", cwd: "/repo",
+  } });
+  expect(fork.error).toBeUndefined();
+  const response = await service.handleRequest({ id: "prompt", method: "send_prompt", params: { piSessionId: target, prompt: "new" } });
+  expect(response.error).toBeUndefined();
+  expect.soft(emitted.find(event => event.payload.type === "run")?.payload.runId).toBe(`${target}:run-8`);
+  expect.soft((response.result as { payload: { messageId: string } }).payload.messageId).toBe(`pi-sdk:${target}:user:12`);
+});
 
 it("reads cold history without initializing Pi, even when execution dependencies are broken", async () => {
   const resume = vi.fn(async () => { throw new Error("extension initialization failed"); });

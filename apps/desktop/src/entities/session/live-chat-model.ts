@@ -90,39 +90,99 @@ function latestRuntimeModelRunId(model: SessionRuntimeModel) {
 }
 
 /**
+ * A live chat message plus the timestamp that brackets where it belongs in
+ * the conversation: a message(start) boundary, a run/error timestamp, or the
+ * render time for placeholders. Anchors let queued follow-up bridge bubbles
+ * slot into chronological position instead of being appended at the end.
+ */
+type AnchoredLiveMessage = {
+  message: LiveMessage;
+  anchor?: string;
+};
+
+/**
  * While a queued follow-up is `processing`, the queue strip hides it and the
  * runtime may not have emitted a user message yet — bridge that gap so the
  * second (and later) user turns never disappear from live chat (DF-005A).
+ *
+ * The bridge bubble is placed at the follow-up's consumption time
+ * (`processingStartedAt`), before the first message that starts after it:
+ * exchanges that begin later must never push it to the bottom of the
+ * conversation. Follow-ups without a recorded consumption time keep the
+ * legacy end-append behavior.
  */
 function appendProcessingQueuedFollowUpsAsUserMessages(
   projection: SessionProjection,
-  messages: LiveMessage[],
+  messages: readonly AnchoredLiveMessage[],
 ): LiveMessage[] {
   const existingUserBodies = new Set(
-    messages.filter((message) => message.role === "user").map((message) => message.body),
+    messages
+      .filter((anchored) => anchored.message.role === "user")
+      .map((anchored) => anchored.message.body),
   );
 
-  const processingFollowUps = projection.queuedMessages.filter(
+  const bridgingFollowUps = projection.queuedMessages.filter(
     (queuedMessage) =>
       queuedMessage.status === "processing" &&
       !existingUserBodies.has(queuedMessage.body),
   );
 
-  if (!processingFollowUps.length) {
-    return messages;
+  if (!bridgingFollowUps.length) {
+    return messages.map((anchored) => anchored.message);
+  }
+
+  const timedFollowUps = bridgingFollowUps
+    .filter((queuedMessage) => queuedMessage.processingStartedAt !== undefined)
+    .sort((a, b) =>
+      (a.processingStartedAt ?? "").localeCompare(b.processingStartedAt ?? ""),
+    );
+  const untimedFollowUps = bridgingFollowUps.filter(
+    (queuedMessage) => queuedMessage.processingStartedAt === undefined,
+  );
+
+  const anchoredMessages: AnchoredLiveMessage[] = [];
+  let followUpCursor = 0;
+
+  for (const anchored of messages) {
+    // Anchors are transparent: a message without a timestamp never blocks, so
+    // the bubble lands before the first message that starts at or after the
+    // consumption time. A tie still places the user bubble above the reply.
+    while (
+      followUpCursor < timedFollowUps.length &&
+      anchored.anchor !== undefined &&
+      anchored.anchor >= timedFollowUps[followUpCursor].processingStartedAt!
+    ) {
+      anchoredMessages.push(queuedFollowUpBridgeBubble(timedFollowUps[followUpCursor]));
+      followUpCursor += 1;
+    }
+
+    anchoredMessages.push(anchored);
+  }
+
+  while (followUpCursor < timedFollowUps.length) {
+    anchoredMessages.push(queuedFollowUpBridgeBubble(timedFollowUps[followUpCursor]));
+    followUpCursor += 1;
   }
 
   return [
-    ...messages,
-    ...processingFollowUps.map((queuedMessage) => ({
+    ...anchoredMessages.map((anchored) => anchored.message),
+    ...untimedFollowUps.map((queuedMessage) => queuedFollowUpBridgeBubble(queuedMessage).message),
+  ];
+}
+
+function queuedFollowUpBridgeBubble(
+  queuedMessage: SessionProjection["queuedMessages"][number],
+): AnchoredLiveMessage {
+  return {
+    message: {
       id: `queued-processing-${queuedMessage.id}`,
-      role: "user" as const,
+      role: "user",
       body: queuedMessage.body,
       ...(queuedMessage.images?.length
         ? { images: liveImagesFromPrompt(queuedMessage.images) }
         : {}),
-    })),
-  ];
+    },
+  };
 }
 
 export function liveMessagesFromRuntimeModel(
@@ -135,7 +195,7 @@ export function liveMessagesFromRuntimeModel(
 
   const model = projection.runtimeModel;
   const streamingAllowed = projection.status === "running" && !projection.stale;
-  const messages: LiveMessage[] = [];
+  const anchoredMessages: AnchoredLiveMessage[] = [];
   // One answer bubble per Active Run, minted at the Run's first model call and
   // never again: agent-core opens a Message per Turn, but only the Final
   // Answer is addressed to the user — every other Turn's text is Interim
@@ -150,12 +210,15 @@ export function liveMessagesFromRuntimeModel(
       errorCursor += 1;
 
       if (error) {
-        messages.push({
-          id: entry.id,
-          role: "assistant",
-          ...(error.runId ? { runId: error.runId } : {}),
-          body: error.body,
-          controlLabel: "Run failed",
+        anchoredMessages.push({
+          anchor: error.at,
+          message: {
+            id: entry.id,
+            role: "assistant",
+            ...(error.runId ? { runId: error.runId } : {}),
+            body: error.body,
+            controlLabel: "Run failed",
+          },
         });
       }
 
@@ -163,16 +226,18 @@ export function liveMessagesFromRuntimeModel(
     }
 
     if (entry.kind === "context_change") {
-      messages.push({
-        id: entry.id,
-        role: "assistant",
-        body: "",
-        kind: "context_change",
-        contextChange: {
-          sectionsChanged: entry.sectionsChanged,
-          sectionsRemoved: entry.sectionsRemoved,
-          toolsAdded: entry.toolsAdded,
-          toolsRemoved: entry.toolsRemoved,
+      anchoredMessages.push({
+        message: {
+          id: entry.id,
+          role: "assistant",
+          body: "",
+          kind: "context_change",
+          contextChange: {
+            sectionsChanged: entry.sectionsChanged,
+            sectionsRemoved: entry.sectionsRemoved,
+            toolsAdded: entry.toolsAdded,
+            toolsRemoved: entry.toolsRemoved,
+          },
         },
       });
       continue;
@@ -204,15 +269,18 @@ export function liveMessagesFromRuntimeModel(
         continue;
       }
 
-      messages.push({
-        id: message.messageId,
-        role: message.role,
-        body,
-        ...(images.length ? { images } : {}),
-        ...(message.runId ? { runId: message.runId } : {}),
-        ...(message.piEntryId ? { piEntryId: message.piEntryId } : {}),
-        ...(message.controlLabel ? { controlLabel: message.controlLabel } : {}),
-        ...(isStreaming ? { isStreaming: true } : {}),
+      anchoredMessages.push({
+        anchor: message.startedAt ?? message.updatedAt,
+        message: {
+          id: message.messageId,
+          role: message.role,
+          body,
+          ...(images.length ? { images } : {}),
+          ...(message.runId ? { runId: message.runId } : {}),
+          ...(message.piEntryId ? { piEntryId: message.piEntryId } : {}),
+          ...(message.controlLabel ? { controlLabel: message.controlLabel } : {}),
+          ...(isStreaming ? { isStreaming: true } : {}),
+        },
       });
 
       continue;
@@ -238,36 +306,43 @@ export function liveMessagesFromRuntimeModel(
       continue;
     }
 
-    messages.push({
-      // The Run's first Message anchors the bubble's place in the log; an
-      // abandoned one still holds it, so a retry does not reorder the chat.
-      id: message.messageId,
-      role: "assistant",
-      runId,
-      body: cotView.answer?.text ?? "",
-      // Streaming here means "the Run is still in flight": it gates the
-      // incremental renderer and holds the ActionBar back until run(end).
-      ...(cotView.phase === "settled" ? {} : { isStreaming: true }),
-      cotView,
+    anchoredMessages.push({
+      anchor: message.startedAt ?? message.updatedAt,
+      message: {
+        // The Run's first Message anchors the bubble's place in the log; an
+        // abandoned one still holds it, so a retry does not reorder the chat.
+        id: message.messageId,
+        role: "assistant",
+        runId,
+        body: cotView.answer?.text ?? "",
+        // Streaming here means "the Run is still in flight": it gates the
+        // incremental renderer and holds the ActionBar back until run(end).
+        ...(cotView.phase === "settled" ? {} : { isStreaming: true }),
+        cotView,
+      },
     });
   }
 
   const messagesWithPlaceholder = appendModelRunningPlaceholder(
     projection,
-    messages,
+    anchoredMessages,
     clockNowMs,
   );
   const hasInitialPromptMessage = messagesWithPlaceholder.some(
-    (message) => message.role === "user" && message.body === projection.initialPrompt,
+    (anchored) =>
+      anchored.message.role === "user" &&
+      anchored.message.body === projection.initialPrompt,
   );
 
   const withInitial = hasInitialPromptMessage
     ? messagesWithPlaceholder
     : [
         {
-          id: `${projection.id}-initial-prompt`,
-          role: "user" as const,
-          body: projection.initialPrompt,
+          message: {
+            id: `${projection.id}-initial-prompt`,
+            role: "user" as const,
+            body: projection.initialPrompt,
+          },
         },
         ...messagesWithPlaceholder,
       ];
@@ -282,18 +357,18 @@ export function liveMessagesFromRuntimeModel(
  */
 function appendModelRunningPlaceholder(
   projection: SessionProjection,
-  messages: LiveMessage[],
+  messages: readonly AnchoredLiveMessage[],
   clockNowMs: number,
-): LiveMessage[] {
+): AnchoredLiveMessage[] {
   if (projection.status !== "running" || projection.stale) {
-    return messages;
+    return [...messages];
   }
 
   const model = projection.runtimeModel;
   const runId = latestRuntimeModelRunId(model);
 
   if (!runId) {
-    return messages;
+    return [...messages];
   }
 
   // Scoped to the Run that is actually waiting: an earlier Run's answer says
@@ -303,7 +378,7 @@ function appendModelRunningPlaceholder(
   );
 
   if (runHasModelCall) {
-    return messages;
+    return [...messages];
   }
 
   const latestTimestampMs = Date.parse(model.updatedAt ?? projection.updatedAt);
@@ -314,14 +389,19 @@ function appendModelRunningPlaceholder(
   return [
     ...messages,
     {
-      id: `${projection.id}-running-placeholder`,
-      role: "assistant",
-      runId,
-      body:
-        elapsedMs >= modelFirstResponseWatchdogMs
-          ? stalledModelResponsePlaceholder
-          : contactingModelPlaceholder,
-      isStreaming: true,
+      // The placeholder speaks for right now, so it anchors at render time and
+      // never pulls a queued follow-up's bridge bubble below it.
+      anchor: new Date(clockNowMs).toISOString(),
+      message: {
+        id: `${projection.id}-running-placeholder`,
+        role: "assistant",
+        runId,
+        body:
+          elapsedMs >= modelFirstResponseWatchdogMs
+            ? stalledModelResponsePlaceholder
+            : contactingModelPlaceholder,
+        isStreaming: true,
+      },
     },
   ];
 }
@@ -357,9 +437,10 @@ export function liveMessagesFromProjection(
         index === existingIndex ? event : existingEvent,
       );
     }, []);
-  const projectedMessages = liveEvents
-    .map(
-      (event): LiveMessage => ({
+  const projectedMessages = liveEvents.map(
+    (event): AnchoredLiveMessage => ({
+      anchor: event.timestamp,
+      message: {
         id: event.messageId ?? event.id,
         role:
           event.role === "user"
@@ -378,25 +459,30 @@ export function liveMessagesFromProjection(
           event.kind === "error"
             ? (event.title ?? "Control")
             : undefined,
-      }),
-    );
+      },
+    }),
+  );
   const collapsedMessages = collapseAssistantRunMessages(projectedMessages);
   const streamingMessageId =
     projection.status === "running" && !projection.stale
       ? [...collapsedMessages]
           .reverse()
           .find(
-            (message) =>
-              message.role === "assistant" && !message.controlLabel,
-          )?.id
+            (anchored) =>
+              anchored.message.role === "assistant" &&
+              !anchored.message.controlLabel,
+          )?.message.id
       : undefined;
-  const visibleMessages = collapsedMessages.map((message) =>
-    message.id === streamingMessageId
+  const visibleMessages = collapsedMessages.map((anchored) =>
+    anchored.message.id === streamingMessageId
       ? {
-          ...message,
-          isStreaming: true,
+          anchor: anchored.anchor,
+          message: {
+            ...anchored.message,
+            isStreaming: true,
+          },
         }
-      : message,
+      : anchored,
   );
   const messagesWithRunningPlaceholder = appendRunningAssistantPlaceholder(
     projection,
@@ -404,17 +490,20 @@ export function liveMessagesFromProjection(
     clockNowMs,
   );
   const hasInitialPromptEvent = projectedMessages.some(
-    (message) =>
-      message.role === "user" && message.body === projection.initialPrompt,
+    (anchored) =>
+      anchored.message.role === "user" &&
+      anchored.message.body === projection.initialPrompt,
   );
 
   const withInitial = hasInitialPromptEvent
     ? messagesWithRunningPlaceholder
     : [
         {
-          id: `${projection.id}-initial-prompt`,
-          role: "user" as const,
-          body: projection.initialPrompt,
+          message: {
+            id: `${projection.id}-initial-prompt`,
+            role: "user" as const,
+            body: projection.initialPrompt,
+          },
         },
         ...messagesWithRunningPlaceholder,
       ];
@@ -434,32 +523,42 @@ export function relatedMessageIdsFor(message: LiveMessage) {
 // the protocol, so this adjacency heuristic never runs there. Delete together
 // with the legacy runtimeEvents pipeline once every bridge speaks the Agent
 // Runtime Event Model.
-function collapseAssistantRunMessages(messages: LiveMessage[]) {
-  return messages.reduce<LiveMessage[]>((collapsedMessages, message) => {
+function collapseAssistantRunMessages(messages: readonly AnchoredLiveMessage[]) {
+  return messages.reduce<AnchoredLiveMessage[]>((collapsedMessages, anchored) => {
+    const message = anchored.message;
+
     if (!isAssistantAnswerMessage(message)) {
-      return [...collapsedMessages, message];
+      return [...collapsedMessages, anchored];
     }
 
-    const previousMessage = collapsedMessages[collapsedMessages.length - 1];
+    const previousAnchored = collapsedMessages[collapsedMessages.length - 1];
 
-    if (!previousMessage || !isAssistantAnswerMessage(previousMessage)) {
+    if (!previousAnchored || !isAssistantAnswerMessage(previousAnchored.message)) {
       return [
         ...collapsedMessages,
         {
-          ...message,
-          relatedMessageIds: relatedMessageIdsFor(message),
+          anchor: anchored.anchor,
+          message: {
+            ...message,
+            relatedMessageIds: relatedMessageIdsFor(message),
+          },
         },
       ];
     }
 
+    // The merged bubble renders at the earlier bubble's position, so it keeps
+    // the earlier anchor too.
     return [
       ...collapsedMessages.slice(0, -1),
       {
-        ...message,
-        relatedMessageIds: [
-          ...relatedMessageIdsFor(previousMessage),
-          ...relatedMessageIdsFor(message),
-        ],
+        anchor: previousAnchored.anchor,
+        message: {
+          ...message,
+          relatedMessageIds: [
+            ...relatedMessageIdsFor(previousAnchored.message),
+            ...relatedMessageIdsFor(message),
+          ],
+        },
       },
     ];
   }, []);
@@ -467,22 +566,22 @@ function collapseAssistantRunMessages(messages: LiveMessage[]) {
 
 function appendRunningAssistantPlaceholder(
   projection: SessionProjection,
-  messages: LiveMessage[],
+  messages: readonly AnchoredLiveMessage[],
   clockNowMs: number,
-): LiveMessage[] {
+): AnchoredLiveMessage[] {
   if (projection.status !== "running" || projection.stale) {
-    return messages;
+    return [...messages];
   }
 
   const hasAssistantMessage = messages.some(
-    (message) =>
-      message.role === "assistant" &&
-      !message.controlLabel &&
-      message.body.trim().length > 0,
+    (anchored) =>
+      anchored.message.role === "assistant" &&
+      !anchored.message.controlLabel &&
+      anchored.message.body.trim().length > 0,
   );
 
   if (hasAssistantMessage) {
-    return messages;
+    return [...messages];
   }
 
   const traceMessageId = [...projection.runtimeEvents]
@@ -498,10 +597,15 @@ function appendRunningAssistantPlaceholder(
   return [
     ...messages,
     {
-      id: traceMessageId ?? `${projection.id}-running-placeholder`,
-      role: "assistant",
-      body: runningAssistantPlaceholderBody(projection, clockNowMs),
-      isStreaming: true,
+      // The placeholder speaks for right now, so it anchors at render time and
+      // never pulls a queued follow-up's bridge bubble below it.
+      anchor: new Date(clockNowMs).toISOString(),
+      message: {
+        id: traceMessageId ?? `${projection.id}-running-placeholder`,
+        role: "assistant",
+        body: runningAssistantPlaceholderBody(projection, clockNowMs),
+        isStreaming: true,
+      },
     },
   ];
 }

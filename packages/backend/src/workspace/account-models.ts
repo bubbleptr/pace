@@ -244,15 +244,23 @@ function withAccountModels(
   const refreshAccount = async (context: RefreshContext) => {
     // Identity comes from the stored credential in both phases: the network
     // phase sees a resolved key, which would not match what offline reads see.
-    const accountId = source.identity(readStoredCredential(base.id, options.authPath));
+    const stored = readStoredCredential(base.id, options.authPath);
+    const accountId = source.identity(stored);
     const entry = await cachedAccountModels(options.cachePath, base.id, accountId);
     if (!(await context.publish({ update: () => { account = entry?.models; } }))) return;
 
-    if (!context.allowNetwork || context.signal.aborted || !accountId || !context.credential) return;
+    if (!context.allowNetwork || context.signal.aborted || !accountId) return;
     if (!context.force && entry && Date.now() - entry.checkedAt < accountModelsFreshMs) return;
 
+    // Pi >= 1.6 marks catalog providers `refreshModelsAuth: "configured"`, so
+    // the network phase no longer receives a resolved credential. Account
+    // model listing still needs the key/token: prefer the SDK's refreshed
+    // credential when present, otherwise fall back to the stored one.
+    const credential = context.credential ?? stored;
+    if (!credential) return;
+
     const models = await source.list({
-      credential: context.credential,
+      credential,
       catalog: base.getModels(),
       fetch: options.fetch,
       signal: context.signal,

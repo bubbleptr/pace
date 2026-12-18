@@ -536,6 +536,8 @@ function AddProjectButton({
       if (candidate) {
         onAddProject(candidate);
       }
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Pace could not add the Project.");
     } finally {
       setChoosing(false);
     }
@@ -1410,11 +1412,17 @@ export function AppFrame({
       return;
     }
 
+    try {
+      removeProjectFromRegistry(projectId);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Pace could not remove the Project.");
+      return;
+    }
+
     if (getSessionDraft()?.projectId === projectId) {
       setSessionDraftTarget(null);
     }
 
-    removeProjectFromRegistry(projectId);
     updateExpandedProjects((currentExpandedProjects) => {
       const { [projectId]: _removedProject, ...nextExpandedProjects } =
         currentExpandedProjects;

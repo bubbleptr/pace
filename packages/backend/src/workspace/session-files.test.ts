@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -32,8 +33,10 @@ describe("createNodeSessionFilesReader", () => {
     const root = await checkout();
     await writeFile(join(root, ".git", "config"), "[core]\n");
     await writeFile(join(root, ".gitignore"), "node_modules\n");
+    await mkdir(join(root, "src", ".git"));
+    await writeFile(join(root, "src", ".git", "config"), "secret");
     const reader = createNodeSessionFilesReader();
-    for (const path of [".git/config", "./.git//config"]) {
+    for (const path of [".git/config", "./.git//config", "src/.git/config"]) {
       await expect(reader.readFile({ sessionId: "s1", diffRoot: root, path }))
         .rejects.toThrow(/outside|invalid/i);
     }
@@ -41,6 +44,78 @@ describe("createNodeSessionFilesReader", () => {
       .rejects.toThrow(/outside|invalid/i);
     await expect(reader.readFile({ sessionId: "s1", diffRoot: root, path: ".gitignore" }))
       .resolves.toMatchObject({ content: "node_modules\n" });
+  });
+
+  it("rejects aliases that resolve into Git metadata", async () => {
+    const root = await checkout();
+    await writeFile(join(root, ".git", "config"), "secret");
+    await symlink(join(root, ".git"), join(root, "git-alias"), process.platform === "win32" ? "junction" : "dir");
+    const reader = createNodeSessionFilesReader();
+    await expect(reader.listDirectory({ sessionId: "s1", diffRoot: root, path: "git-alias" }))
+      .rejects.toThrow(/outside|invalid/i);
+    await expect(reader.readFile({ sessionId: "s1", diffRoot: root, path: "git-alias/config" }))
+      .rejects.toThrow(/outside|invalid/i);
+    await expect(reader.resolveFiles({ sessionId: "s1", diffRoot: root, paths: ["git-alias/config"] }))
+      .resolves.toEqual({ files: [] });
+  });
+
+  it.skipIf(process.platform !== "win32")("rejects case aliases of Git metadata on Windows", async () => {
+    const root = await checkout();
+    await writeFile(join(root, ".git", "config"), "secret");
+    const reader = createNodeSessionFilesReader();
+    await expect(reader.readFile({ sessionId: "s1", diffRoot: root, path: ".GIT/config" }))
+      .rejects.toThrow(/outside|invalid/i);
+    await expect(reader.listDirectory({ sessionId: "s1", diffRoot: root, path: ".GiT" }))
+      .rejects.toThrow(/outside|invalid/i);
+  });
+
+  it.skipIf(process.platform !== "win32" && process.platform !== "darwin")("hides a differently cased Git metadata directory", async () => {
+    const root = await tempDirectory();
+    await mkdir(join(root, ".GIT"));
+    await writeFile(join(root, ".GIT", "config"), "secret");
+    const reader = createNodeSessionFilesReader();
+    const listing = await reader.listDirectory({ sessionId: "s1", diffRoot: root, path: "" });
+    expect(listing.entries).toEqual([]);
+    await expect(reader.readFile({ sessionId: "s1", diffRoot: root, path: ".GIT/config" }))
+      .rejects.toThrow(/outside|invalid/i);
+  });
+
+  it.skipIf(process.platform !== "win32")("allows alternate casing of a real file on a case-insensitive Windows directory", async () => {
+    const root = await checkout();
+    const reader = createNodeSessionFilesReader();
+    await expect(reader.readFile({ sessionId: "s1", diffRoot: root.toUpperCase(), path: "SRC/APP.TS" }))
+      .resolves.toMatchObject({ content: "export const a = 1;\n" });
+  });
+
+  it.skipIf(process.platform !== "win32")("allows a root-internal junction that uses alternate root casing", async () => {
+    const root = await checkout();
+    await symlink(join(root.toUpperCase(), "SRC"), join(root, "alias"), "junction");
+    const reader = createNodeSessionFilesReader();
+    await expect(reader.readFile({ sessionId: "s1", diffRoot: root, path: "alias/app.ts" }))
+      .resolves.toMatchObject({ content: "export const a = 1;\n" });
+  });
+
+  it.skipIf(process.platform !== "win32")("rejects a junction to a differently cased sibling on a case-sensitive Windows directory", async (context) => {
+    const parent = await tempDirectory();
+    try {
+      execFileSync("fsutil", ["file", "setCaseSensitiveInfo", parent, "enable"], { stdio: "ignore" });
+    } catch {
+      context.skip();
+      return;
+    }
+    const root = join(parent, "repo");
+    const outside = join(parent, "REPO");
+    await mkdir(root);
+    await mkdir(outside);
+    await writeFile(join(outside, "secret.txt"), "secret");
+    await symlink(outside, join(root, "escape"), "junction");
+    const reader = createNodeSessionFilesReader();
+    await expect(reader.listDirectory({ sessionId: "s1", diffRoot: root, path: "escape" }))
+      .rejects.toThrow(/outside/i);
+    await expect(reader.readFile({ sessionId: "s1", diffRoot: root, path: "escape/secret.txt" }))
+      .rejects.toThrow(/outside/i);
+    await expect(reader.resolveFiles({ sessionId: "s1", diffRoot: root, paths: ["escape/secret.txt"] }))
+      .resolves.toEqual({ files: [] });
   });
 
   it("reports missing paths without exposing the host path", async () => {
@@ -94,7 +169,7 @@ describe("createNodeSessionFilesReader", () => {
       const root = await checkout();
       const outside = await tempDirectory();
       await writeFile(join(outside, "secret.txt"), "secret\n", "utf8");
-      await symlink(outside, join(root, "escape"));
+      await symlink(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
       const reader = createNodeSessionFilesReader();
 
       const listing = await reader.listDirectory({ sessionId: "s1", diffRoot: root, path: "" });
@@ -265,7 +340,7 @@ describe("createNodeSessionFilesReader", () => {
       const root = await checkout();
       const outside = await tempDirectory();
       await writeFile(join(outside, "secret.txt"), "secret\n", "utf8");
-      await symlink(outside, join(root, "escape"));
+      await symlink(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
       const reader = createNodeSessionFilesReader();
 
       await expect(

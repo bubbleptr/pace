@@ -1,9 +1,17 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
 
-export type SettingsSection = "providers" | "models" | "mcp" | "chats" | "changelog" | "about";
+export type SettingsSection =
+  | "general"
+  | "providers"
+  | "models"
+  | "mcp"
+  | "chats"
+  | "changelog"
+  | "about";
 
 export function parseSettingsSection(value: unknown): SettingsSection | null {
-  return value === "providers" ||
+  return value === "general" ||
+    value === "providers" ||
     value === "models" ||
     value === "mcp" ||
     value === "chats" ||

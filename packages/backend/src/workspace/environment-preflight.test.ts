@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
@@ -13,6 +13,80 @@ async function tempRoots() {
   await mkdir(dataDir, { recursive: true });
   return { root, agentDir, dataDir };
 }
+
+describe("default Git lookup", () => {
+  it.skipIf(process.platform !== "win32")("finds Git from a Windows Path containing spaces", async () => {
+    const root = await mkdtemp(join(tmpdir(), "preflight git "));
+    try {
+      const git = join(root, "git.EXE");
+      await writeFile(git, "fixture");
+      const env = { Path: root };
+      const runVersion = vi.fn(async () => "git version fixture");
+      const reader = createEnvironmentPreflightReader({
+        agentDir: join(root, "agent"),
+        dataDir: join(root, "data"),
+        env,
+        runVersion,
+      });
+
+      const report = await reader.run();
+      expect(report.checks.find((check) => check.id === "git")).toMatchObject({
+        status: "pass",
+        detail: "git version fixture",
+      });
+      expect(runVersion).toHaveBeenCalledWith(git, ["--version"], env);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform !== "win32")("prefers PATH over Path on Windows, even when PATH is empty", async () => {
+    const root = await mkdtemp(join(tmpdir(), "preflight git "));
+    try {
+      const preferred = join(root, "preferred path");
+      const fallback = join(root, "fallback path");
+      await mkdir(preferred);
+      await mkdir(fallback);
+      await writeFile(join(preferred, "git.EXE"), "fixture");
+      await writeFile(join(fallback, "git.EXE"), "fixture");
+      const runVersion = vi.fn(async () => "git version fixture");
+      const env = { PATH: preferred, Path: fallback };
+      const reader = createEnvironmentPreflightReader({
+        agentDir: join(root, "agent"), dataDir: join(root, "data"), env, runVersion,
+      });
+      expect((await reader.run()).checks.find((check) => check.id === "git")?.status).toBe("pass");
+      expect(runVersion).toHaveBeenCalledWith(join(preferred, "git.EXE"), ["--version"], env);
+
+      runVersion.mockClear();
+      const emptyPathReader = createEnvironmentPreflightReader({
+        agentDir: join(root, "agent"), dataDir: join(root, "data"),
+        env: { PATH: "", Path: fallback }, runVersion,
+      });
+      expect((await emptyPathReader.run()).checks.find((check) => check.id === "git")?.status).toBe("skip");
+      expect(runVersion).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("does not use Path as a fallback on POSIX", async () => {
+    const root = await mkdtemp(join(tmpdir(), "preflight git "));
+    try {
+      const git = join(root, "git");
+      await writeFile(git, "fixture");
+      await chmod(git, 0o755);
+      const runVersion = vi.fn(async () => "git version fixture");
+      const reader = createEnvironmentPreflightReader({
+        agentDir: join(root, "agent"), dataDir: join(root, "data"),
+        env: { Path: root }, runVersion,
+      });
+      expect((await reader.run()).checks.find((check) => check.id === "git")?.status).toBe("skip");
+      expect(runVersion).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("environment preflight", () => {
   it("uses the bundled SDK without requiring or reporting a global pi CLI", async () => {

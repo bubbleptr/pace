@@ -20,6 +20,8 @@ declare global {
 }
 
 export type PaceRendererApi = {
+  /** Synchronous host platform, available before the document is initialized. */
+  readonly platform?: string;
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
   onBackendEvent(listener: (event: BackendRpcEvent) => void): () => void;
   /** Embedded browser view events; main-process only, never the backend. */
@@ -38,6 +40,56 @@ const emptyConfigInventory = {
   promptTemplates: [],
   themes: [],
 };
+
+// Browser-dev custom providers: a mutable in-memory stand-in for models.json
+// so the Settings CRUD UI is usable without a desktop backend.
+type BrowserCustomProvider = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiFormat: string;
+  keyHint?: string;
+  models: Array<{ id: string; name?: string; contextWindow?: number }>;
+  source: string;
+};
+let browserCustomProviders: BrowserCustomProvider[] = [];
+
+function browserCustomProvidersReport() {
+  return {
+    configPath: "/browser-dev/models.json",
+    providers: browserCustomProviders,
+    errors: [] as string[],
+  };
+}
+
+function upsertBrowserCustomProvider(input: Record<string, unknown>) {
+  const id = String(input.id ?? "");
+  const apiKey = String(input.apiKey ?? "");
+  const hint = apiKey ? `…${apiKey.slice(-4)}` : undefined;
+  const models = Array.isArray(input.models)
+    ? input.models.flatMap((entry) => {
+        if (!entry || typeof entry !== "object") return [];
+        const model = entry as Record<string, unknown>;
+        return typeof model.id === "string" ? [{ id: model.id }] : [];
+      })
+    : [];
+  const previousId = typeof input.previousId === "string" ? input.previousId : undefined;
+  if (previousId && previousId !== id) {
+    browserCustomProviders = browserCustomProviders.filter((entry) => entry.id !== previousId);
+  }
+  const entry: BrowserCustomProvider = {
+    id,
+    name: String(input.name ?? id),
+    baseUrl: String(input.baseUrl ?? ""),
+    apiFormat: String(input.apiFormat ?? "openai-completions"),
+    keyHint: hint,
+    models,
+    source: "/browser-dev/models.json",
+  };
+  const index = browserCustomProviders.findIndex((item) => item.id === id);
+  if (index >= 0) browserCustomProviders[index] = entry;
+  else browserCustomProviders.push(entry);
+}
 const browserSessionSummaryFixture: SessionSummary[] = browserSessionSummaries;
 
 // Browser-dev MCP fixture. One mutable list backs both reads, so Settings
@@ -447,6 +499,22 @@ export function invokeBrowserFallback<T>(command: string, args?: InvokeArgs): Pr
         message: "Connection tests run in the desktop app",
         detail: "",
       } as T);
+    case "list_custom_providers":
+      return Promise.resolve(browserCustomProvidersReport() as T);
+    case "upsert_custom_provider": {
+      const input = args?.input as Record<string, unknown> | undefined;
+      if (input && typeof input.id === "string") {
+        upsertBrowserCustomProvider(input);
+      }
+      return Promise.resolve(browserCustomProvidersReport() as T);
+    }
+    case "remove_custom_provider":
+      if (typeof args?.providerId === "string") {
+        browserCustomProviders = browserCustomProviders.filter(
+          (entry) => entry.id !== args?.providerId,
+        );
+      }
+      return Promise.resolve(browserCustomProvidersReport() as T);
     case "get_mcp_config":
       return Promise.resolve(browserMcpConfig() as T);
     case "probe_mcp_servers":

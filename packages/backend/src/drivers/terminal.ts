@@ -2,6 +2,7 @@
 // bounded per-instance scrollback so late-attaching renderers can replay output.
 
 import { createRequire } from "node:module";
+import { win32 } from "node:path";
 
 export type PtyHandle = {
   write(data: string): void;
@@ -185,6 +186,7 @@ export function createTerminalManager(
       }
 
       const terminalId = `term-${crypto.randomUUID()}`;
+      const shell = terminalShell(process.platform, process.env);
       // node-pty decodes pty output to utf8 strings itself, so chunks pass
       // straight through to the scrollback and the output event.
       const record: TerminalRecord = {
@@ -196,8 +198,8 @@ export function createTerminalManager(
         scrollback: "",
         streamEnd: 0,
         pty: spawnPty({
-          file: process.env.SHELL ?? "/bin/zsh",
-          args: ["-l"],
+          file: shell.file,
+          args: shell.args,
           cwd: input.cwd,
           cols: input.cols,
           rows: input.rows,
@@ -278,6 +280,30 @@ export function createTerminalManager(
 
     disposeAll,
   };
+}
+
+function terminalShell(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { file: string; args: string[] } {
+  if (platform !== "win32") {
+    return { file: env.SHELL ?? "/bin/zsh", args: ["-l"] };
+  }
+
+  // SHELL may be inherited from a POSIX environment (e.g. /bin/bash), which
+  // is not a Windows executable path. Accept bare PATH names and .exe paths.
+  const value = (name: string) => Object.entries(env)
+    .find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
+  const configured = value("SHELL");
+  const bareName = configured && /^[^\\/:\s]+$/.test(configured);
+  // Windows node-pty does not resolve a bare name without an .exe suffix.
+  const windowsShell = bareName
+    ? (/\.exe$/i.test(configured) ? configured : `${configured}.exe`)
+    : configured && !configured.startsWith("/") && /\.exe$/i.test(configured)
+      ? configured
+      : undefined;
+  const systemRoot = value("SystemRoot");
+  const file = windowsShell || value("ComSpec") ||
+    (systemRoot ? win32.join(systemRoot, "System32", "cmd.exe") : "cmd.exe");
+  const isPosixShell = /^(?:bash|zsh|fish|sh)(?:\.exe)?$/i.test(win32.basename(file));
+  return { file, args: isPosixShell ? ["-l"] : [] };
 }
 
 function terminalEnvironment(): Record<string, string> {

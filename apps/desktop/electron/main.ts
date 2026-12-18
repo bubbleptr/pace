@@ -163,6 +163,19 @@ function createMainWindow() {
   mainWindow.on("focus", () => {
     mainWindow?.webContents.send("pigui:window-focus");
   });
+  // Clearing the default menu bar also clears the accelerators it provided.
+  // Keep DevTools reachable while developing, without bringing the menu back.
+  if (!app.isPackaged) {
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      const isDevToolsShortcut =
+        input.type === "keyDown" &&
+        (input.key === "F12" ||
+          (input.control && input.shift && input.key.toLowerCase() === "i"));
+      if (!isDevToolsShortcut) return;
+      event.preventDefault();
+      mainWindow?.webContents.toggleDevTools();
+    });
+  }
   mainWindow.webContents.on("did-start-navigation", (event) => {
     // Reload does not run React cleanup; native pages outlive the renderer.
     if (event.isMainFrame && !event.isSameDocument) {
@@ -737,13 +750,13 @@ ipcMain.handle(
     }
 
     if (input.command === "select_local_resource") {
-      // openFile + openDirectory together is macOS-only; Windows/Linux only honor
-      // one, so fall back to file selection there (skills are the only directory
-      // resource kind, and they're rarer than single-file extensions/prompts/themes).
-      const properties: Array<"openFile" | "openDirectory"> =
-        process.platform === "darwin" ? ["openFile", "openDirectory"] : ["openFile"];
+      // Windows and Linux require separate file and directory dialogs.
+      const directory = input.args?.kind === "directory";
+      const properties: Array<"openFile" | "openDirectory"> = directory
+        ? ["openDirectory"]
+        : process.platform === "darwin" ? ["openFile", "openDirectory"] : ["openFile"];
       const owner = mainWindow ?? BrowserWindow.getFocusedWindow();
-      const options = { title: "Add local resource", properties, filters: [{ name: "Pi resources", extensions: ["ts", "js", "md", "json"] }] };
+      const options = { title: directory ? "Add skill folder" : "Add local resource", properties, ...(directory ? {} : { filters: [{ name: "Pi resources", extensions: ["ts", "js", "md", "json"] }] }) };
       return (owner ? dialog.showOpenDialog(owner, options) : dialog.showOpenDialog(options))
         .then(result => result.canceled ? null : result.filePaths[0] ?? null);
     }

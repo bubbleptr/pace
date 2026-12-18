@@ -2,7 +2,7 @@
   "name": "pace",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "workspaces": [
     "apps/*",
@@ -30,6 +30,8 @@
     "dist:mac": "bun run build:release && bun run stage:node-pty && electron-builder --config electron-builder.yml --mac dmg --arm64 --publish never",
     "package:linux": "bun run build:release && bun run stage:node-pty && electron-builder --config electron-builder.yml --linux dir --x64 --publish never",
     "dist:linux": "bun run build:release && bun run stage:node-pty && electron-builder --config electron-builder.yml --linux --x64 --publish never",
+    "dist:win": "node scripts/package-windows.mjs --skip-install",
+    "package:win": "node scripts/package-windows.mjs",
     "stage:node-pty": "node scripts/stage-node-pty.mjs",
     "preview": "bun --filter @pace/desktop preview"
   },

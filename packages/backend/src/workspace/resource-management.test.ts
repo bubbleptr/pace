@@ -246,6 +246,49 @@ describe("local resources", () => {
 
 
 describe("local resource boundaries", () => {
+  it("replaces a same-name skill only after overwrite is confirmed", async () => {
+    const f = await fixture();
+    await f.put("source/review/SKILL.md", "new");
+    await f.put("skills/review/SKILL.md", "old");
+    const path = join(f.agentDir, "source/review");
+    const target = join(f.agentDir, "skills/review/SKILL.md");
+    expect(await addLocalResource(f.agentDir, { path })).toMatchObject({ conflict: true });
+    expect(await readFile(target, "utf8")).toBe("old");
+    await addLocalResource(f.agentDir, { path, overwrite: true });
+    expect(await readFile(target, "utf8")).toBe("new");
+  });
+
+  it("rejects skill sources nested in or containing the target", async () => {
+    const f = await fixture();
+    await f.put("skills/SKILL.md", "root");
+    await f.put("skills/review/SKILL.md", "outer");
+    await f.put("skills/review/sub/review/SKILL.md", "nested");
+    for (const path of [join(f.agentDir, "skills"), join(f.agentDir, "skills/review/sub/review")]) {
+      await expect(addLocalResource(f.agentDir, { path, overwrite: true })).rejects.toThrow(/overlap/i);
+    }
+    expect(await readFile(join(f.agentDir, "skills/review/SKILL.md"), "utf8")).toBe("outer");
+    expect(await readFile(join(f.agentDir, "skills/review/sub/review/SKILL.md"), "utf8")).toBe("nested");
+  });
+
+  it("rejects the same source reached through a junction ancestor", async () => {
+    const f = await fixture();
+    await f.put("skills/review/SKILL.md", "keep");
+    const alias = join(f.agentDir, "alias");
+    await symlink(f.agentDir, alias, process.platform === "win32" ? "junction" : "dir");
+    await expect(addLocalResource(f.agentDir, { path: join(alias, "skills/review"), overwrite: true })).rejects.toThrow(/overlap/i);
+    expect(await readFile(join(f.agentDir, "skills/review/SKILL.md"), "utf8")).toBe("keep");
+  });
+
+  it("imports a normal file path and overwrites it after confirmation", async () => {
+    const f = await fixture();
+    await f.put("source/foo.ts", "new");
+    await f.put("extensions/foo.ts", "old");
+    const path = join(f.agentDir, "source/foo.ts");
+    expect((await addLocalResource(f.agentDir, { path })).conflict).toBe(true);
+    await addLocalResource(f.agentDir, { path, overwrite: true });
+    expect(await readFile(join(f.agentDir, "extensions/foo.ts"), "utf8")).toBe("new");
+  });
+
   it("routes supported files and skill directories and rejects unrelated input", async () => {
     const f = await fixture();
     for (const [name, kind, folder] of [["foo.js", "extension", "extensions"], ["plan.md", "prompt", "prompts"], ["night.json", "theme", "themes"]]) {
@@ -265,7 +308,7 @@ describe("local resource boundaries", () => {
     const f = await fixture();
     await f.put("source/foo.ts", "keep");
     await expect(removeLocalResource(f.agentDir, { path: join(f.agentDir, "source/foo.ts") })).rejects.toThrow();
-    await symlink(join(f.agentDir, "source"), join(f.agentDir, "extensions"));
+    await symlink(join(f.agentDir, "source"), join(f.agentDir, "extensions"), process.platform === "win32" ? "junction" : "dir");
     await expect(addLocalResource(f.agentDir, { path: join(f.agentDir, "source/foo.ts") })).rejects.toThrow();
     await expect(removeLocalResource(f.agentDir, { path: join(f.agentDir, "extensions/foo.ts") })).rejects.toThrow();
     expect(await readFile(join(f.agentDir, "source/foo.ts"), "utf8")).toBe("keep");
